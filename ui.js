@@ -40,6 +40,11 @@ function renderInputs() {
       const q = fd.help ? `<span class="q" title="${esc(fd.help)}">?</span>` : '';
       if (fd.type === 'bool') {
         html += `<label class="fr bool"><input type="checkbox" id="in-${fd.k}"><span class="lb">${esc(fd.label)}${dot}${q}</span></label>`;
+      } else if (fd.type === 'text' || fd.type === 'textarea') {
+        const ctl = fd.type === 'text'
+          ? `<input type="text" id="in-${fd.k}" placeholder="${esc(fd.placeholder || '')}" maxlength="80">`
+          : `<textarea id="in-${fd.k}" rows="3" maxlength="600"></textarea>`;
+        html += `<div class="fr txt"><label class="lb" for="in-${fd.k}">${esc(fd.label)}</label>${ctl}</div>`;
       } else if (fd.type === 'select') {
         html += `<div class="fr ${fd.live ? 'live' : ''}"><label class="lb" for="in-${fd.k}">${esc(fd.label)}${q}</label>
           <span class="ib"><select id="in-${fd.k}">${fd.options.map(o => `<option value="${o}">${esc(CV_BASES[o].label)}</option>`).join('')}</select></span></div>`;
@@ -48,6 +53,11 @@ function renderInputs() {
           <span class="ib"><input type="number" inputmode="decimal" id="in-${fd.k}" step="${fd.step}"><em>${esc(fd.unit)}</em></span></div>`;
       }
     });
+    if (g.id === 'report') html += `<div class="fr txt"><span class="lb">Logo</span>
+      <div class="logo-row"><label class="btn small" for="logo-file">Choose image</label>
+      <input type="file" id="logo-file" accept="image/*" hidden>
+      <button class="btn small" id="logo-clear" type="button">Remove</button></div>
+      <div id="logo-prev" class="logo-prev"></div></div>`;
     html += '</div></details>';
   });
   $('#inputs').innerHTML = html;
@@ -57,10 +67,13 @@ function renderInputs() {
     if (!el.id || !el.id.startsWith('in-')) return;
     const k = el.id.slice(3);
     if (el.type === 'checkbox') state[k] = el.checked;
-    else if (el.tagName === 'SELECT') state[k] = el.value;
+    else if (el.tagName === 'SELECT' || el.type === 'text' || el.tagName === 'TEXTAREA') state[k] = el.value;
     else { const v = parseFloat(el.value); if (!isFinite(v)) return; state[k] = v; }
+    if (KEEP.includes(k)) store('cqc.' + k, state[k]);
     update(false);
   });
+  $('#logo-file').addEventListener('change', e => { if (e.target.files[0]) loadLogo(e.target.files[0]); e.target.value = ''; });
+  $('#logo-clear').addEventListener('click', () => { logo = null; store('cqc.logo', ''); showLogo(); });
   $('#preset').addEventListener('change', e => {
     const p = PRESETS[e.target.value];
     if (p) { state = { ...state, ...p.p }; update(true); }
@@ -168,6 +181,79 @@ function renderWaterfall(r) {
   $('#waterfall').innerHTML = s + '</svg>';
 }
 
+/* ---------- spec sheet PDF + logo ------------------------------------------ */
+const KEEP = ['rptCompany', 'rptPreparedBy'];           // remembered per browser
+let logo = null;                                        // { jpeg, w, h, url }
+
+function store(k, v) { try { v === '' ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { /* storage blocked */ } }
+function recall(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+
+/* Any image -> baseline JPEG on white (PDFs embed JPEG natively), max 1200 px wide. */
+function loadLogo(fileOrUrl) {
+  const img = new Image();
+  img.onload = () => {
+    // 1. flatten onto white at full size
+    const full = document.createElement('canvas');
+    full.width = img.naturalWidth; full.height = img.naturalHeight;
+    const fg = full.getContext('2d');
+    fg.fillStyle = '#fff'; fg.fillRect(0, 0, full.width, full.height);
+    fg.drawImage(img, 0, 0);
+    // 2. trim the white margin most logo files carry, keeping a small pad
+    const px = fg.getImageData(0, 0, full.width, full.height).data;
+    let x0 = full.width, y0 = full.height, x1 = -1, y1 = -1;
+    for (let y = 0; y < full.height; y++) for (let x = 0; x < full.width; x++) {
+      const i = (y * full.width + x) * 4;
+      if (px[i] + px[i + 1] + px[i + 2] < 720) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    if (x1 < 0) { x0 = 0; y0 = 0; x1 = full.width - 1; y1 = full.height - 1; }
+    const pad = Math.round(Math.max(x1 - x0, y1 - y0) * 0.02);
+    x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad);
+    x1 = Math.min(full.width - 1, x1 + pad); y1 = Math.min(full.height - 1, y1 + pad);
+    const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+    // 3. scale to at most 1200 px wide
+    const s = Math.min(1, 1200 / cw);
+    const w = Math.max(1, Math.round(cw * s)), h = Math.max(1, Math.round(ch * s));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+    g.drawImage(full, x0, y0, cw, ch, 0, 0, w, h);
+    const url = c.toDataURL('image/jpeg', 0.92);
+    logo = { jpeg: atob(url.split(',')[1]), w, h, url };
+    store('cqc.logo', JSON.stringify({ url, w, h }));
+    showLogo();
+    if (typeof fileOrUrl !== 'string') URL.revokeObjectURL(img.src);
+  };
+  img.onerror = () => alert('That file could not be read as an image.');
+  img.src = typeof fileOrUrl === 'string' ? fileOrUrl : URL.createObjectURL(fileOrUrl);
+}
+function showLogo() {
+  const el = $('#logo-prev');
+  if (el) el.innerHTML = logo ? `<img src="${logo.url}" alt="Logo preview">` : '<span class="small">None: the company name is printed instead.</span>';
+}
+function restoreReport() {
+  KEEP.forEach(k => { const v = recall('cqc.' + k); if (v !== null && !state[k]) state[k] = v; });
+  try {
+    const saved = JSON.parse(recall('cqc.logo') || 'null');
+    if (saved && saved.url) logo = { jpeg: atob(saved.url.split(',')[1]), w: saved.w, h: saved.h, url: saved.url };
+  } catch (e) { logo = null; }
+}
+
+function downloadPdf() {
+  const r = compute(state);
+  if (r.errs.length) { alert('Fix the inputs first:\n' + r.errs.join('\n')); return; }
+  const doc = buildSpecSheet(state, r, new Date(), logo);
+  const blob = new Blob([doc.bytes()], { type: 'application/pdf' });
+  const slug = s => String(s || '').trim().replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const name = ['spec-sheet', slug(state.rptProduct), slug(state.rptReference), new Date().toISOString().slice(0, 10)]
+    .filter(Boolean).join('_') + '.pdf';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
 /* ---------- main loop ------------------------------------------------------ */
 function update(sync) {
   if (sync) syncInputs();
@@ -184,8 +270,11 @@ function update(sync) {
 
 function boot() {
   readHash();
+  restoreReport();
   renderInputs();
+  showLogo();
   update(true);
+  $('#pdf').addEventListener('click', downloadPdf);
   $('#share').addEventListener('click', () => {
     const url = shareLink();
     const done = () => { $('#share').textContent = 'Link copied'; setTimeout(() => $('#share').textContent = 'Share scenario', 1600); };

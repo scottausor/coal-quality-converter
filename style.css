@@ -121,3 +121,12 @@ main{display:grid;grid-template-columns:330px 1fr;align-items:start}
 .chart .cn{stroke:var(--muted);stroke-width:1;stroke-dasharray:2 2;opacity:.6}
 .chart .bv.neg{fill:var(--neg)}
 #errs{margin:16px;padding:10px 14px;border:1px solid var(--neg);color:var(--neg);border-radius:3px}
+.btn.primary{background:var(--accent);color:#141414;border-color:var(--accent);font-weight:700}
+.btn.primary:hover{color:#141414;filter:brightness(1.08)}
+.btn.small{padding:3px 9px;font-size:11px}
+.fr.txt{flex-direction:column;align-items:stretch;gap:4px}
+.fr.txt input,.fr.txt textarea{width:100%;background:var(--panel2);border:1px solid var(--border);color:var(--text);font:inherit;padding:4px 6px;border-radius:2px;resize:vertical}
+.fr.txt input:focus,.fr.txt textarea:focus{outline:none;border-color:var(--accent)}
+.logo-row{display:flex;gap:6px}
+.logo-prev{margin-top:4px}
+.logo-prev img{max-width:100%;max-height:60px;background:#fff;padding:4px;border-radius:2px}

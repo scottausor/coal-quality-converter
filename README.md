@@ -24,6 +24,14 @@ node serve.js     local preview on http://localhost:8139
   cargoes, and shows the result in $/t, $/GJ, $/MMBtu and $/MWh, as a waterfall.
 - **Same energy, other grades.** What the cargo's energy price is worth per
   tonne of 6,000 / 5,500 / 4,800 NAR coal and so on.
+- **Spec sheet PDF.** One click writes an A4 specification sheet: gross and
+  net calorific value (GAR/GAD/GDB, NAR/NAD/NDB) in kcal/kg, MJ/kg and Btu/lb on
+  ARB, ADB and DB; the proximate analysis, sulphur and hydrogen on the same
+  bases; and the indicative price build-up with spec status. Add your company
+  name and logo under *Spec sheet*: any image works, its white margin is
+  trimmed, and it is remembered in your browser (never uploaded, never in the
+  repo). The PDF is written by a small built-in generator (`pdf.js`), so it
+  works offline with no libraries.
 - **What moisture costs.** For a lab (air-dried) CV, how many kcal/kg and
   dollars one extra point of total moisture takes off.
 
@@ -47,9 +55,11 @@ Methodology tab.
 |---|---|
 | `engine.js` | pure calculation, no DOM: `cvTable`, `proximate`, `units`, `price`, `compute` |
 | `params.js` | input schema, defaults and contract presets |
-| `ui.js` | inputs, tables, waterfall, share links |
+| `ui.js` | inputs, tables, waterfall, share links, logo handling |
+| `report.js` | spec sheet layout |
+| `pdf.js` | minimal PDF writer: text, lines, rectangles and JPEG images in Helvetica |
 | `template.html`, `style.css`, `methodology.html` | page shell and content |
-| `check.js` | engine assertions: units, basis round trips, price arithmetic |
+| `check.js` | engine assertions: units, basis round trips, price arithmetic, PDF structure |
 
 ## Conventions
 

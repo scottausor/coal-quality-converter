@@ -1,4 +1,4 @@
-/* Inlines style/params/engine/ui + methodology into one shareable HTML file.
+/* Inlines style/params/engine/pdf/report/ui + methodology into one shareable HTML file.
    Usage:  node build.js                                                     */
 const fs = require('fs');
 const path = require('path');
@@ -10,7 +10,7 @@ const strip = src => src.replace(/if \(typeof module !== 'undefined'\) \{[\s\S]*
   .replace(/if \(typeof module !== 'undefined'\) module\.exports = .*\n/g, '');
 
 let html = read('template.html');
-['style.css', 'params.js', 'engine.js', 'ui.js'].forEach(f => {
+['style.css', 'params.js', 'engine.js', 'pdf.js', 'report.js', 'ui.js'].forEach(f => {
   const marker = `/*<!--INJECT:${f}-->*/`;
   if (!html.includes(marker)) throw new Error('missing marker for ' + f);
   html = html.replace(marker, () => '\n' + strip(read(f)) + '\n');

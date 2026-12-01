@@ -128,6 +128,15 @@ main{display:grid;grid-template-columns:330px 1fr;align-items:start}
 .chart .cn{stroke:var(--muted);stroke-width:1;stroke-dasharray:2 2;opacity:.6}
 .chart .bv.neg{fill:var(--neg)}
 #errs{margin:16px;padding:10px 14px;border:1px solid var(--neg);color:var(--neg);border-radius:3px}
+.btn.primary{background:var(--accent);color:#141414;border-color:var(--accent);font-weight:700}
+.btn.primary:hover{color:#141414;filter:brightness(1.08)}
+.btn.small{padding:3px 9px;font-size:11px}
+.fr.txt{flex-direction:column;align-items:stretch;gap:4px}
+.fr.txt input,.fr.txt textarea{width:100%;background:var(--panel2);border:1px solid var(--border);color:var(--text);font:inherit;padding:4px 6px;border-radius:2px;resize:vertical}
+.fr.txt input:focus,.fr.txt textarea:focus{outline:none;border-color:var(--accent)}
+.logo-row{display:flex;gap:6px}
+.logo-prev{margin-top:4px}
+.logo-prev img{max-width:100%;max-height:60px;background:#fff;padding:4px;border-radius:2px}
 
 
 </style>
@@ -143,6 +152,7 @@ main{display:grid;grid-template-columns:330px 1fr;align-items:start}
     <span class="spacer"></span>
     <button class="btn" id="reset">Reset</button>
     <button class="btn" id="share">Share scenario</button>
+    <button class="btn primary" id="pdf">Spec sheet PDF</button>
   </div>
   <div class="blurb">Convert a coal analysis between NAR, GAR, GAD and dry bases and between kcal/kg, MJ/kg and Btu/lb, then price it against an index with calorific-value, sulphur and ash adjustments. Amber dots mark typical values, not verified ones.</div>
 </header>
@@ -236,6 +246,19 @@ const SCHEMA = [
       { k: 'sAd', label: 'Total sulphur (ad)', unit: '%', step: 0.01 },
       { k: 'hDaf', label: 'Hydrogen (daf)', unit: '%', step: 0.1, v: false,
         help: 'Only needed for gross-to-net. If you have no ultimate analysis, 5.0% daf is typical for bituminous coal and about 5.5% for sub-bituminous. Each 0.5 point moves NAR by roughly 25 kcal/kg.' },
+      { k: 'hDafMeasured', label: 'Hydrogen was measured', type: 'bool',
+        help: 'Tick if the hydrogen comes from an ultimate analysis. The spec sheet says whether it was measured or assumed.' },
+    ],
+  },
+  {
+    id: 'report', title: 'Spec sheet', open: false,
+    note: 'Printed on the PDF. Company, prepared by and logo are remembered in this browser.',
+    fields: [
+      { k: 'rptCompany', label: 'Company', type: 'text', placeholder: 'e.g. WSI Resources' },
+      { k: 'rptProduct', label: 'Product', type: 'text', placeholder: 'e.g. RB2 5,500 NAR' },
+      { k: 'rptReference', label: 'Reference', type: 'text', placeholder: 'cargo, vessel or sample' },
+      { k: 'rptPreparedBy', label: 'Prepared by', type: 'text' },
+      { k: 'rptNotes', label: 'Notes', type: 'textarea' },
     ],
   },
   {
@@ -265,7 +288,8 @@ const SCHEMA = [
 
 const DEFAULTS = {
   cvValue: 6750, cvBasis: 'GAD',
-  tm: 11, im: 3, ashAd: 14, vmAd: 25, sAd: 0.75, hDaf: 5.0,
+  tm: 11, im: 3, ashAd: 14, vmAd: 25, sAd: 0.75, hDaf: 5.0, hDafMeasured: false,
+  rptCompany: '', rptProduct: '', rptReference: '', rptPreparedBy: '', rptNotes: '',
   basePrice: 100, refKcal: 6000, proRata: true,
   sMax: 1.0, sPenPer01: 1.0, sReject: 1.2,
   ashMax: 15, ashPenPer1: 1.0, ashReject: 20, cvReject: 5700,
@@ -450,6 +474,313 @@ function validate(s) {
 
 
 /* ============================================================================
+   MINIMAL PDF WRITER
+   Text, lines and filled rectangles on A4 pages, in the two built-in
+   Helvetica fonts. No dependencies, works offline, so the page stays a
+   single self-contained file. Coordinates are points from the TOP-LEFT.
+   ========================================================================= */
+
+const A4 = { w: 595.28, h: 841.89 };
+
+/* Unicode -> WinAnsi byte for the few non-ASCII characters a report uses. */
+const WINANSI = { '€': 0x80, '–': 0x96, '—': 0x97, '‘': 0x91, '’': 0x92,
+  '“': 0x93, '”': 0x94, '•': 0x95, '…': 0x85 };
+const SUBST = { '−': '-', '≤': '<=', '≥': '>=', '≈': '~', '→': '->' };
+
+function winAnsi(str) {
+  let out = '';
+  for (const ch of String(str)) {
+    if (SUBST[ch]) { out += SUBST[ch]; continue; }
+    const c = ch.codePointAt(0);
+    if (c < 0x80 || (c >= 0xa0 && c <= 0xff)) out += String.fromCharCode(c);
+    else if (WINANSI[ch]) out += String.fromCharCode(WINANSI[ch]);
+    else out += '?';
+  }
+  return out;
+}
+const pdfStr = s => '(' + winAnsi(s).replace(/[\\()]/g, m => '\\' + m) + ')';
+
+/* Helvetica advance widths (per 1000 em) for the characters used in tables;
+   anything else falls back to an average. Good enough to right-align numbers. */
+const W_REG = { ' ': 278, ',': 278, '.': 278, '-': 333, '+': 584, '%': 889, '/': 278, '(': 333, ')': 333,
+  ':': 278, '$': 556, 'i': 222, 'l': 222, 'j': 222, 't': 278, 'f': 278, 'r': 333, 'I': 278,
+  'm': 833, 'w': 722, 'M': 833, 'W': 944 };
+const W_BOLD = { ' ': 278, ',': 278, '.': 278, '-': 333, '+': 584, '%': 889, '/': 278, '(': 333, ')': 333,
+  ':': 333, '$': 556, 'i': 278, 'l': 278, 'j': 278, 't': 333, 'f': 333, 'r': 389, 'I': 278,
+  'm': 889, 'w': 778, 'M': 833, 'W': 944 };
+function textWidth(s, size, bold) {
+  const tbl = bold ? W_BOLD : W_REG;
+  let w = 0;
+  for (const ch of winAnsi(s)) {
+    if (tbl[ch] !== undefined) w += tbl[ch];
+    else if (ch >= '0' && ch <= '9') w += 556;
+    else if (ch >= 'A' && ch <= 'Z') w += bold ? 722 : 667;
+    else w += bold ? 590 : 540;
+  }
+  return w * size / 1000;
+}
+
+const rgb = c => c.map(v => (v / 255).toFixed(3)).join(' ');
+
+class PdfDoc {
+  constructor(title) { this.title = title || 'Document'; this.pages = []; this.images = []; this.addPage(); }
+  addPage() { this.cur = []; this.pages.push(this.cur); return this; }
+
+  /** Place a baseline JPEG. `jpeg` is a binary string (one char per byte);
+      pxW/pxH are its pixel size. Drawn at x, top with width w, height h (pt). */
+  image(jpeg, pxW, pxH, x, top, w, h) {
+    const name = 'Im' + (this.images.length + 1);
+    this.images.push({ name, jpeg, pxW, pxH });
+    this.cur.push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${(A4.h - top - h).toFixed(2)} cm /${name} Do Q`);
+    return this;
+  }
+  y(top) { return (A4.h - top).toFixed(2); }
+
+  text(x, top, s, o = {}) {
+    const size = o.size || 9, bold = !!o.bold;
+    let xx = x;
+    if (o.align === 'right') xx = x - textWidth(s, size, bold);
+    else if (o.align === 'center') xx = x - textWidth(s, size, bold) / 2;
+    this.cur.push(`BT ${rgb(o.color || [20, 20, 20])} rg /${bold ? 'F2' : 'F1'} ${size} Tf 1 0 0 1 ${xx.toFixed(2)} ${this.y(top)} Tm ${pdfStr(s)} Tj ET`);
+    return this;
+  }
+  line(x1, t1, x2, t2, o = {}) {
+    this.cur.push(`${(o.w || 0.5).toFixed(2)} w ${rgb(o.color || [150, 150, 150])} RG ${x1.toFixed(2)} ${this.y(t1)} m ${x2.toFixed(2)} ${this.y(t2)} l S`);
+    return this;
+  }
+  rect(x, top, w, h, fill) {
+    this.cur.push(`${rgb(fill)} rg ${x.toFixed(2)} ${(A4.h - top - h).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f`);
+    return this;
+  }
+
+  /** The whole file as a binary string (one char = one byte). */
+  output() {
+    const objs = [];
+    const add = body => { objs.push(body); return objs.length; };
+    const catalog = add(null), pages = add(null);
+    const f1 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+    const f2 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+    const xobj = this.images.map(im => `/${im.name} ` + add(
+      `<< /Type /XObject /Subtype /Image /Width ${im.pxW} /Height ${im.pxH} /ColorSpace /DeviceRGB ` +
+      `/BitsPerComponent 8 /Filter /DCTDecode /Length ${im.jpeg.length} >>\nstream\n${im.jpeg}\nendstream`) + ' 0 R').join(' ');
+    const kids = this.pages.map(ops => {
+      const stream = ops.join('\n');
+      const content = add(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+      return add(`<< /Type /Page /Parent ${pages} 0 R /MediaBox [0 0 ${A4.w} ${A4.h}] ` +
+        `/Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >>${xobj ? ` /XObject << ${xobj} >>` : ''} >> /Contents ${content} 0 R >>`);
+    });
+    objs[catalog - 1] = `<< /Type /Catalog /Pages ${pages} 0 R >>`;
+    objs[pages - 1] = `<< /Type /Pages /Kids [${kids.map(k => k + ' 0 R').join(' ')}] /Count ${kids.length} >>`;
+    const info = add(`<< /Title ${pdfStr(this.title)} /Producer (Coal Quality Converter) >>`);
+
+    let out = '%PDF-1.4\n%\xe2\xe3\xcf\xd3\n';
+    const offsets = [];
+    objs.forEach((body, i) => { offsets.push(out.length); out += `${i + 1} 0 obj\n${body}\nendobj\n`; });
+    const xref = out.length;
+    out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` +
+      offsets.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+    out += `trailer\n<< /Size ${objs.length + 1} /Root ${catalog} 0 R /Info ${info} 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    return out;
+  }
+
+  /** Bytes for a Blob or for fs.writeFileSync. */
+  bytes() {
+    const s = this.output();
+    const b = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 0xff;
+    return b;
+  }
+}
+
+
+
+
+/* ============================================================================
+   SPEC SHEET REPORT
+   Lays out an A4 specification sheet from a computed result: calorific value
+   (gross and net) and the proximate analysis on ARB, ADB and DB, then the
+   price build-up. Depends on PdfDoc (pdf.js) and the engine's result shape.
+   ========================================================================= */
+
+/* Charcoal and warm taupe: a sober palette that sits well next to most logos. */
+const RPT = {
+  ink: [37, 41, 44], muted: [112, 112, 108], rule: [205, 201, 194],
+  accent: [157, 146, 128], zebra: [246, 245, 242], head: [234, 231, 225],
+  neg: [176, 42, 42], pos: [38, 112, 72],
+};
+const M = 42;                      // page margin, pt
+const CW = A4.w - 2 * M;           // content width
+
+const r0 = v => isFinite(v) ? Math.round(v).toLocaleString('en-US') : 'n/a';
+const rd = (v, d) => isFinite(v) ? v.toFixed(d) : 'n/a';
+
+/** Draw a table. cols: [{h, w, align}] with widths summing to CW. */
+function table(doc, top, cols, rows, o = {}) {
+  const rh = o.rowH || 17;
+  let x = M;
+  doc.rect(M, top, CW, rh, RPT.head);
+  cols.forEach(c => {
+    const tx = c.align === 'right' ? x + c.w - 6 : x + 6;
+    doc.text(tx, top + rh - 5.5, c.h, { size: 8, bold: true, align: c.align, color: RPT.ink });
+    x += c.w;
+  });
+  let y = top + rh;
+  rows.forEach((row, i) => {
+    if (i % 2 === 1) doc.rect(M, y, CW, rh, RPT.zebra);
+    if (row.hl) doc.rect(M, y, 2.5, rh, RPT.accent);
+    x = M;
+    cols.forEach((c, j) => {
+      const cell = row.cells[j];
+      const s = typeof cell === 'object' && cell !== null ? cell.t : cell;
+      const color = typeof cell === 'object' && cell !== null && cell.c ? cell.c : (j === 0 && row.sub ? RPT.muted : RPT.ink);
+      const tx = c.align === 'right' ? x + c.w - 6 : x + 6 + (j === 0 && row.sub ? 8 : 0);
+      doc.text(tx, y + rh - 5.5, s === undefined ? '' : s, { size: 8.5, bold: !!row.bold, align: c.align, color });
+      x += c.w;
+    });
+    y += rh;
+  });
+  doc.line(M, y, M + CW, y, { color: RPT.rule, w: 0.6 });
+  return y;
+}
+
+function sectionTitle(doc, top, title, sub) {
+  doc.text(M, top, title.toUpperCase(), { size: 9.5, bold: true, color: RPT.ink });
+  if (sub) doc.text(M + CW, top, sub, { size: 7.5, align: 'right', color: RPT.muted });
+  doc.line(M, top + 4, M + CW, top + 4, { color: RPT.accent, w: 1 });
+  return top + 12;
+}
+
+/** logo (optional): { jpeg: binary string, w: px, h: px } */
+function buildSpecSheet(state, r, now = new Date(), logo = null) {
+  const company = (state.rptCompany || '').trim();
+  const doc = new PdfDoc((company ? company + ' - ' : '') + 'Coal specification sheet' + (state.rptProduct ? ' - ' + state.rptProduct : ''));
+  const date = now.toISOString().slice(0, 10);
+
+  // ---- header: logo (or company name) left, title right, taupe rule ------
+  const HH = 78;
+  if (logo) {
+    // fit inside 230 x 52 pt, keeping the aspect ratio
+    const s = Math.min(230 / logo.w, 52 / logo.h);
+    const w = logo.w * s, h = logo.h * s;
+    doc.image(logo.jpeg, logo.w, logo.h, M, (HH - h) / 2 + 2, w, h);
+  } else {
+    doc.text(M, 46, company || 'Coal specification sheet', { size: company ? 22 : 16, bold: true, color: RPT.ink });
+  }
+  doc.text(A4.w - M, 38, 'COAL SPECIFICATION SHEET', { size: 11, bold: true, align: 'right', color: RPT.ink });
+  doc.text(A4.w - M, 52, 'Issued ' + date, { size: 8.5, align: 'right', color: RPT.muted });
+  doc.rect(M, HH, CW, 2, RPT.accent);
+
+  // ---- particulars -----------------------------------------------------------
+  let y = HH + 28;
+  const parts = [
+    ['Product', state.rptProduct || '-'],
+    ['Reference', state.rptReference || '-'],
+    ['Prepared by', state.rptPreparedBy || '-'],
+    ['CV entered as', `${r0(state.cvValue)} kcal/kg ${state.cvBasis}`],
+  ];
+  const colW = CW / 2;
+  parts.forEach(([k, v], i) => {
+    const x = M + (i % 2) * colW, yy = y + Math.floor(i / 2) * 15;
+    doc.text(x, yy, k, { size: 8, color: RPT.muted });
+    doc.text(x + 70, yy, v, { size: 9, bold: true });
+  });
+  y += 40;
+
+  // ---- calorific value -------------------------------------------------------
+  y = sectionTitle(doc, y, 'Calorific value', 'ARB = as received · ADB = air dried · DB = dry');
+  const B = ['ar', 'ad', 'db'];
+  const cvCols = [{ h: '', w: 150 }, { h: 'ARB', w: 70, align: 'right' }, { h: 'ADB', w: 70, align: 'right' },
+    { h: 'DB', w: 70, align: 'right' }, { h: 'Unit', w: CW - 360 }];
+  const cvRows = [
+    { cells: ['Gross calorific value', ...B.map(b => r0(r.cv[b].gross)), 'kcal/kg'], bold: true, hl: true },
+    { cells: ['', ...B.map(b => rd(r.cv[b].gross * 0.0041868, 2)), 'MJ/kg'], sub: true },
+    { cells: ['', ...B.map(b => r0(r.cv[b].gross * 1.8)), 'Btu/lb'], sub: true },
+    { cells: ['Net calorific value', ...B.map(b => r0(r.cv[b].net)), 'kcal/kg'], bold: true, hl: true },
+    { cells: ['', ...B.map(b => rd(r.cv[b].net * 0.0041868, 2)), 'MJ/kg'], sub: true },
+    { cells: ['', ...B.map(b => r0(r.cv[b].net * 1.8)), 'Btu/lb'], sub: true },
+  ];
+  y = table(doc, y, cvCols, cvRows);
+  doc.text(M, y + 12, `GAR ${r0(r.gar)} · NAR ${r0(r.nar)} · GAR − NAR ${r0(r.garMinusNar)} kcal/kg · ` +
+    `NAR = ${rd(r.units.nar.mjkg, 2)} GJ/t = ${rd(r.units.nar.mmbtut, 2)} MMBtu/t = ${rd(r.units.nar.mwht, 3)} MWh/t`,
+    { size: 8, color: RPT.muted });
+  y += 30;
+
+  // ---- proximate analysis ----------------------------------------------------
+  y = sectionTitle(doc, y, 'Proximate analysis and sulphur', '% by weight');
+  const P = r.prox;
+  const pxRows = [
+    { cells: ['Moisture (total on ARB, inherent on ADB)', ...B.map(b => rd(P[b].m, 1)), '%'] },
+    { cells: ['Ash', ...B.map(b => rd(P[b].ash, 1)), '%'] },
+    { cells: ['Volatile matter', ...B.map(b => rd(P[b].vm, 1)), '%'] },
+    { cells: ['Fixed carbon (by difference)', ...B.map(b => rd(P[b].fc, 1)), '%'] },
+    { cells: ['Total sulphur', ...B.map(b => rd(P[b].s, 2)), '%'] },
+    { cells: ['Hydrogen (excl. moisture)', ...B.map(b => rd(hydrogen(b, state), 2)), '%'] },
+  ];
+  y = table(doc, y, cvCols, pxRows);
+  doc.text(M, y + 12, `Dry ash free: gross CV ${r0(r.cv.daf.gross)} kcal/kg, volatile matter ${rd(P.daf.vm, 1)}%, hydrogen ${rd(state.hDaf, 2)}%.`,
+    { size: 8, color: RPT.muted });
+  y += 30;
+
+  // ---- commercial ------------------------------------------------------------
+  y = sectionTitle(doc, y, 'Indicative price', `index priced at ${r0(state.refKcal)} kcal/kg NAR`);
+  const p = r.price;
+  const sgn = v => (v >= 0 ? '+' : '') + rd(v, 2);
+  const lim = (v, d) => rd(v, d) + '%';
+  const prRows = [
+    { cells: [`Index / contract price @ ${r0(state.refKcal)} NAR`, '', rd(p.base, 2), '$/t'] },
+    { cells: [state.proRata ? `Calorific value pro rata (${r0(r.nar)} / ${r0(state.refKcal)})` : 'Calorific value (no pro rata)', '', sgn(p.cvAdj), '$/t'] },
+    { cells: [`Sulphur ARB ${rd(P.ar.s, 2)}% (penalty above ${lim(state.sMax, 2)})`, '', { t: sgn(p.sPen), c: p.sPen < 0 ? RPT.neg : RPT.ink }, '$/t'] },
+    { cells: [`Ash ARB ${rd(P.ar.ash, 1)}% (penalty above ${lim(state.ashMax, 1)})`, '', { t: sgn(p.ashPen), c: p.ashPen < 0 ? RPT.neg : RPT.ink }, '$/t'] },
+    { cells: ['Price for this coal', '', rd(p.final, 2), '$/t'], bold: true, hl: true },
+    { cells: ['Energy price', '', rd(p.perGj, 3), '$/GJ'], sub: true },
+    { cells: ['', '', rd(p.perMmbtu, 3), '$/MMBtu'], sub: true },
+  ];
+  const prCols = [{ h: '', w: 290 }, { h: '', w: 30 }, { h: 'Value', w: 80, align: 'right' }, { h: 'Unit', w: CW - 400 }];
+  y = table(doc, y, prCols, prRows);
+
+  const status = p.reject.length ? 'REJECTABLE: ' + p.reject.join('; ')
+    : (p.sPen + p.ashPen < 0 ? 'Within rejection limits; quality penalties apply.' : 'Within specification: no quality penalty.');
+  doc.rect(M, y + 10, CW, 20, p.reject.length ? [250, 234, 232] : (p.sPen + p.ashPen < 0 ? [246, 240, 226] : [234, 243, 236]));
+  doc.text(M + 8, y + 23.5, status, { size: 9, bold: true,
+    color: p.reject.length ? RPT.neg : (p.sPen + p.ashPen < 0 ? [140, 100, 20] : RPT.pos) });
+  y += 42;
+  doc.text(M, y, `Rejection limits: NAR below ${r0(state.cvReject)} kcal/kg, sulphur ARB above ${lim(state.sReject, 2)}, ash ARB above ${lim(state.ashReject, 1)}.`,
+    { size: 8, color: RPT.muted });
+
+  if (state.rptNotes) {
+    y += 22;
+    y = sectionTitle(doc, y, 'Notes');
+    wrap(state.rptNotes, 105).slice(0, 6).forEach(line => { doc.text(M, y + 4, line, { size: 8.5 }); y += 12; });
+  }
+
+  // ---- footer ----------------------------------------------------------------
+  const fy = A4.h - 58;
+  doc.line(M, fy, M + CW, fy, { color: RPT.rule, w: 0.6 });
+  const foot = 'Calculated values, not a certificate of analysis. Basis conversions per ISO 1170; net calorific value by ISO 1928 ' +
+    '(constant pressure, simplified: net = gross - 5.83 x (M + 8.937 x H)), hydrogen ' + rd(state.hDaf, 1) + '% daf' +
+    (state.hDafMeasured ? ' (measured).' : ' (assumed, not measured).') + ' Price and penalties are indicative.';
+  wrap(foot, 135).forEach((line, i) => doc.text(M, fy + 12 + i * 10, line, { size: 7, color: RPT.muted }));
+  doc.text(M, A4.h - 20, (company ? company + ' · ' : '') + 'Coal specification sheet · ' + date, { size: 7, bold: true, color: RPT.muted });
+  doc.text(A4.w - M, A4.h - 20, 'Page 1 of 1', { size: 7, align: 'right', color: RPT.muted });
+  return doc;
+}
+
+function wrap(text, maxChars) {
+  const words = String(text).replace(/\s+/g, ' ').trim().split(' ');
+  const lines = [];
+  let cur = '';
+  words.forEach(w => {
+    if ((cur + ' ' + w).trim().length > maxChars) { lines.push(cur); cur = w; }
+    else cur = (cur + ' ' + w).trim();
+  });
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+
+
+
+/* ============================================================================
    UI: inputs, basis matrix, unit table, price waterfall, share links.
    Depends on SCHEMA/DEFAULTS/PRESETS (params.js) and the engine.
    ========================================================================= */
@@ -491,6 +822,11 @@ function renderInputs() {
       const q = fd.help ? `<span class="q" title="${esc(fd.help)}">?</span>` : '';
       if (fd.type === 'bool') {
         html += `<label class="fr bool"><input type="checkbox" id="in-${fd.k}"><span class="lb">${esc(fd.label)}${dot}${q}</span></label>`;
+      } else if (fd.type === 'text' || fd.type === 'textarea') {
+        const ctl = fd.type === 'text'
+          ? `<input type="text" id="in-${fd.k}" placeholder="${esc(fd.placeholder || '')}" maxlength="80">`
+          : `<textarea id="in-${fd.k}" rows="3" maxlength="600"></textarea>`;
+        html += `<div class="fr txt"><label class="lb" for="in-${fd.k}">${esc(fd.label)}</label>${ctl}</div>`;
       } else if (fd.type === 'select') {
         html += `<div class="fr ${fd.live ? 'live' : ''}"><label class="lb" for="in-${fd.k}">${esc(fd.label)}${q}</label>
           <span class="ib"><select id="in-${fd.k}">${fd.options.map(o => `<option value="${o}">${esc(CV_BASES[o].label)}</option>`).join('')}</select></span></div>`;
@@ -499,6 +835,11 @@ function renderInputs() {
           <span class="ib"><input type="number" inputmode="decimal" id="in-${fd.k}" step="${fd.step}"><em>${esc(fd.unit)}</em></span></div>`;
       }
     });
+    if (g.id === 'report') html += `<div class="fr txt"><span class="lb">Logo</span>
+      <div class="logo-row"><label class="btn small" for="logo-file">Choose image</label>
+      <input type="file" id="logo-file" accept="image/*" hidden>
+      <button class="btn small" id="logo-clear" type="button">Remove</button></div>
+      <div id="logo-prev" class="logo-prev"></div></div>`;
     html += '</div></details>';
   });
   $('#inputs').innerHTML = html;
@@ -508,10 +849,13 @@ function renderInputs() {
     if (!el.id || !el.id.startsWith('in-')) return;
     const k = el.id.slice(3);
     if (el.type === 'checkbox') state[k] = el.checked;
-    else if (el.tagName === 'SELECT') state[k] = el.value;
+    else if (el.tagName === 'SELECT' || el.type === 'text' || el.tagName === 'TEXTAREA') state[k] = el.value;
     else { const v = parseFloat(el.value); if (!isFinite(v)) return; state[k] = v; }
+    if (KEEP.includes(k)) store('cqc.' + k, state[k]);
     update(false);
   });
+  $('#logo-file').addEventListener('change', e => { if (e.target.files[0]) loadLogo(e.target.files[0]); e.target.value = ''; });
+  $('#logo-clear').addEventListener('click', () => { logo = null; store('cqc.logo', ''); showLogo(); });
   $('#preset').addEventListener('change', e => {
     const p = PRESETS[e.target.value];
     if (p) { state = { ...state, ...p.p }; update(true); }
@@ -619,6 +963,79 @@ function renderWaterfall(r) {
   $('#waterfall').innerHTML = s + '</svg>';
 }
 
+/* ---------- spec sheet PDF + logo ------------------------------------------ */
+const KEEP = ['rptCompany', 'rptPreparedBy'];           // remembered per browser
+let logo = null;                                        // { jpeg, w, h, url }
+
+function store(k, v) { try { v === '' ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { /* storage blocked */ } }
+function recall(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+
+/* Any image -> baseline JPEG on white (PDFs embed JPEG natively), max 1200 px wide. */
+function loadLogo(fileOrUrl) {
+  const img = new Image();
+  img.onload = () => {
+    // 1. flatten onto white at full size
+    const full = document.createElement('canvas');
+    full.width = img.naturalWidth; full.height = img.naturalHeight;
+    const fg = full.getContext('2d');
+    fg.fillStyle = '#fff'; fg.fillRect(0, 0, full.width, full.height);
+    fg.drawImage(img, 0, 0);
+    // 2. trim the white margin most logo files carry, keeping a small pad
+    const px = fg.getImageData(0, 0, full.width, full.height).data;
+    let x0 = full.width, y0 = full.height, x1 = -1, y1 = -1;
+    for (let y = 0; y < full.height; y++) for (let x = 0; x < full.width; x++) {
+      const i = (y * full.width + x) * 4;
+      if (px[i] + px[i + 1] + px[i + 2] < 720) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    if (x1 < 0) { x0 = 0; y0 = 0; x1 = full.width - 1; y1 = full.height - 1; }
+    const pad = Math.round(Math.max(x1 - x0, y1 - y0) * 0.02);
+    x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad);
+    x1 = Math.min(full.width - 1, x1 + pad); y1 = Math.min(full.height - 1, y1 + pad);
+    const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+    // 3. scale to at most 1200 px wide
+    const s = Math.min(1, 1200 / cw);
+    const w = Math.max(1, Math.round(cw * s)), h = Math.max(1, Math.round(ch * s));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+    g.drawImage(full, x0, y0, cw, ch, 0, 0, w, h);
+    const url = c.toDataURL('image/jpeg', 0.92);
+    logo = { jpeg: atob(url.split(',')[1]), w, h, url };
+    store('cqc.logo', JSON.stringify({ url, w, h }));
+    showLogo();
+    if (typeof fileOrUrl !== 'string') URL.revokeObjectURL(img.src);
+  };
+  img.onerror = () => alert('That file could not be read as an image.');
+  img.src = typeof fileOrUrl === 'string' ? fileOrUrl : URL.createObjectURL(fileOrUrl);
+}
+function showLogo() {
+  const el = $('#logo-prev');
+  if (el) el.innerHTML = logo ? `<img src="${logo.url}" alt="Logo preview">` : '<span class="small">None: the company name is printed instead.</span>';
+}
+function restoreReport() {
+  KEEP.forEach(k => { const v = recall('cqc.' + k); if (v !== null && !state[k]) state[k] = v; });
+  try {
+    const saved = JSON.parse(recall('cqc.logo') || 'null');
+    if (saved && saved.url) logo = { jpeg: atob(saved.url.split(',')[1]), w: saved.w, h: saved.h, url: saved.url };
+  } catch (e) { logo = null; }
+}
+
+function downloadPdf() {
+  const r = compute(state);
+  if (r.errs.length) { alert('Fix the inputs first:\n' + r.errs.join('\n')); return; }
+  const doc = buildSpecSheet(state, r, new Date(), logo);
+  const blob = new Blob([doc.bytes()], { type: 'application/pdf' });
+  const slug = s => String(s || '').trim().replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const name = ['spec-sheet', slug(state.rptProduct), slug(state.rptReference), new Date().toISOString().slice(0, 10)]
+    .filter(Boolean).join('_') + '.pdf';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
 /* ---------- main loop ------------------------------------------------------ */
 function update(sync) {
   if (sync) syncInputs();
@@ -635,8 +1052,11 @@ function update(sync) {
 
 function boot() {
   readHash();
+  restoreReport();
   renderInputs();
+  showLogo();
   update(true);
+  $('#pdf').addEventListener('click', downloadPdf);
   $('#share').addEventListener('click', () => {
     const url = shareLink();
     const done = () => { $('#share').textContent = 'Link copied'; setTimeout(() => $('#share').textContent = 'Share scenario', 1600); };

@@ -64,6 +64,27 @@ near('energy-equivalent price at same CV is unchanged', E.equivalent(r.price.fin
 console.log('\n--- validation');
 truthy('rejects IM above TM', E.compute({ ...DEFAULTS, im: 15, tm: 10 }).errs.length > 0);
 
+console.log('\n--- spec sheet PDF');
+{
+  const P = require('./pdf.js');
+  global.A4 = P.A4; global.PdfDoc = P.PdfDoc; Object.assign(global, E);
+  const { buildSpecSheet } = require('./report.js');
+  const pdf = buildSpecSheet({ ...s, rptCompany: 'Example Co', rptProduct: 'Test – 6,000 NAR' }, r,
+    new Date('2026-01-01'), { jpeg: '\xff\xd8 fake jpeg \xff\xd9', w: 40, h: 10 }).output();
+  truthy('starts with %PDF-1.4 and ends with %%EOF', pdf.startsWith('%PDF-1.4') && pdf.trimEnd().endsWith('%%EOF'));
+  const startxref = +pdf.match(/startxref\n(\d+)/)[1];
+  truthy('startxref points at the xref table', pdf.slice(startxref, startxref + 4) === 'xref');
+  const offs = [...pdf.slice(startxref).matchAll(/^(\d{10}) 00000 n $/gm)].map(m => +m[1]);
+  truthy(`all ${offs.length} xref offsets point at their objects`,
+    offs.every((o, i) => pdf.slice(o).startsWith(`${i + 1} 0 obj`)));
+  truthy('every stream /Length matches its data', [...pdf.matchAll(/\/Length (\d+)[^]*?>>\nstream\n/g)]
+    .every(m => pdf.slice(m.index + m[0].length + +m[1], m.index + m[0].length + +m[1] + 10) === '\nendstream'));
+  truthy('GAR, NAR and the three bases are on the sheet', ['ARB', 'ADB', 'DB', 'Gross calorific value', 'Net calorific value']
+    .every(t => pdf.includes(`(${t})`)));
+  truthy('en dash written as WinAnsi 0x96', pdf.includes('(Test \x96 6,000 NAR)'));
+  truthy('logo embedded as a DCT image', /\/Subtype \/Image \/Width 40 \/Height 10[^]*\/DCTDecode/.test(pdf));
+}
+
 console.log('\n--- defaults');
 console.log(`   NAR ${r.nar.toFixed(0)}  GAR ${r.gar.toFixed(0)}  GAR-NAR ${r.garMinusNar.toFixed(0)}  ` +
   `price ${r.price.final.toFixed(2)} $/t  ${r.price.perGj.toFixed(3)} $/GJ`);

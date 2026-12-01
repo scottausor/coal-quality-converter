@@ -26,6 +26,19 @@ const SCHEMA = [
       { k: 'sAd', label: 'Total sulphur (ad)', unit: '%', step: 0.01 },
       { k: 'hDaf', label: 'Hydrogen (daf)', unit: '%', step: 0.1, v: false,
         help: 'Only needed for gross-to-net. If you have no ultimate analysis, 5.0% daf is typical for bituminous coal and about 5.5% for sub-bituminous. Each 0.5 point moves NAR by roughly 25 kcal/kg.' },
+      { k: 'hDafMeasured', label: 'Hydrogen was measured', type: 'bool',
+        help: 'Tick if the hydrogen comes from an ultimate analysis. The spec sheet says whether it was measured or assumed.' },
+    ],
+  },
+  {
+    id: 'report', title: 'Spec sheet', open: false,
+    note: 'Printed on the PDF. Company, prepared by and logo are remembered in this browser.',
+    fields: [
+      { k: 'rptCompany', label: 'Company', type: 'text', placeholder: 'e.g. WSI Resources' },
+      { k: 'rptProduct', label: 'Product', type: 'text', placeholder: 'e.g. RB2 5,500 NAR' },
+      { k: 'rptReference', label: 'Reference', type: 'text', placeholder: 'cargo, vessel or sample' },
+      { k: 'rptPreparedBy', label: 'Prepared by', type: 'text' },
+      { k: 'rptNotes', label: 'Notes', type: 'textarea' },
     ],
   },
   {
@@ -55,7 +68,8 @@ const SCHEMA = [
 
 const DEFAULTS = {
   cvValue: 6750, cvBasis: 'GAD',
-  tm: 11, im: 3, ashAd: 14, vmAd: 25, sAd: 0.75, hDaf: 5.0,
+  tm: 11, im: 3, ashAd: 14, vmAd: 25, sAd: 0.75, hDaf: 5.0, hDafMeasured: false,
+  rptCompany: '', rptProduct: '', rptReference: '', rptPreparedBy: '', rptNotes: '',
   basePrice: 100, refKcal: 6000, proRata: true,
   sMax: 1.0, sPenPer01: 1.0, sReject: 1.2,
   ashMax: 15, ashPenPer1: 1.0, ashReject: 20, cvReject: 5700,
