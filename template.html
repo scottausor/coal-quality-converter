@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Coal Quality Converter</title>
+<style>
+/*<!--INJECT:style.css-->*/
+</style>
+</head>
+<body>
+<header>
+  <div class="hrow">
+    <h1>Coal Quality Converter</h1>
+    <div class="tabs">
+      <button class="on" data-view="v-model">Converter</button>
+      <button data-view="v-method">Methodology</button>
+    </div>
+    <span class="spacer"></span>
+    <button class="btn" id="reset">Reset</button>
+    <button class="btn" id="share">Share scenario</button>
+  </div>
+  <div class="blurb">Convert a coal analysis between NAR, GAR, GAD and dry bases and between kcal/kg, MJ/kg and Btu/lb, then price it against an index with calorific-value, sulphur and ash adjustments. Amber dots mark typical values, not verified ones.</div>
+</header>
+<div id="kpis"></div>
+<main>
+  <aside id="inputs"></aside>
+  <section class="view" id="v-model">
+    <div id="errs" hidden></div>
+    <div class="card"><h3>Every basis <span class="sub">the as-received row is what seaborne coal trades on</span></h3>
+      <div class="scroll" id="matrix"></div></div>
+    <div class="row">
+      <div class="card"><h3>Price build-up <span class="sub">$/t</span></h3><div id="waterfall"></div></div>
+      <div class="card"><h3>Same energy, other grades</h3><div class="scroll" id="equiv"></div></div>
+    </div>
+    <div class="card"><h3>Units</h3><div class="scroll" id="units"></div></div>
+  </section>
+  <section class="view" id="v-method" hidden>
+    <div id="methodology"><!--METHODOLOGY--></div>
+  </section>
+</main>
+<script>
+/*<!--INJECT:params.js-->*/
+/*<!--INJECT:engine.js-->*/
+/*<!--INJECT:ui.js-->*/
+</script>
+</body></html>
