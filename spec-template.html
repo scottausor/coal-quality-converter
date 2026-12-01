@@ -34,13 +34,20 @@
       <div id="lib"></div></div>
   </aside>
   <section class="view">
-    <div class="card"><h3>Parameters <span class="sub">every cell is free text: 5,500 · 45 – 70 · 12.0 max · n/a</span></h3>
+    <div class="tabs modetabs" id="mode"><button data-mode="offer" class="on">Offer spec (min / max)</button><button data-mode="full">Full spec (by basis)</button></div>
+    <div class="card" id="offer-card"><h3>Parameters <span class="sub">every cell is free text: 5,500 · 45 – 70 · 12.0 max · n/a</span></h3>
       <div class="scroll" id="rows"></div>
       <button class="btn small addrow" id="add">+ Add parameter</button>
       <p class="foot">Rows you leave empty, and value columns nobody uses, are left off the PDF, so there is no need to delete the standard rows you don't need.</p></div>
+    <div class="card" id="full-card" hidden><h3>Full spec <span class="sub">one value per basis: type what you have, empty cells are calculated (grey) once moisture is filled in</span></h3>
+      <div class="full-opts" id="full-opts"></div>
+      <div class="scroll" id="full-rows"></div>
+      <p class="warnline" id="full-why"></p>
+      <div class="full-btns"><button class="btn small" id="full-add">+ Add parameter</button><button class="btn small" id="full-reset">Clear values</button></div>
+      <p class="foot">Moisture row: total moisture goes in ARB, inherent moisture in ADB. Ash is needed for DAF. Net CV uses the hydrogen row, or 5.0% DAF if it's empty. Typing in a grey cell overrides it; clearing it brings the calculation back.</p></div>
     <div class="card paper">
       <div class="paper-head"><div id="sheet-logo"></div>
-        <div class="paper-title"><b>PRODUCT SPECIFICATION</b><span>preview</span></div></div>
+        <div class="paper-title"><b id="p-kind">PRODUCT SPECIFICATION</b><span>preview</span></div></div>
       <div class="ptitle" id="p-title"></div><div class="psub" id="p-sub"></div>
       <div class="scroll" id="p-table"></div>
       <p class="pnotes" id="p-notes"></p>
@@ -51,7 +58,9 @@
 /*<!--DEFAULT_LOGO-->*/
 /*<!--INJECT:pdf.js-->*/
 /*<!--INJECT:logo.js-->*/
+/*<!--INJECT:engine.js-->*/
 /*<!--INJECT:report.js-->*/
+/*<!--INJECT:fullspec.js-->*/
 /*<!--INJECT:specreport.js-->*/
 /*<!--INJECT:builder.js-->*/
 </script>

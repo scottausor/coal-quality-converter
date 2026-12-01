@@ -201,6 +201,16 @@ main{grid-template-columns:400px 1fr}
 .ptitle{font-family:Helvetica,Arial,sans-serif;font-weight:700;font-size:18px;margin:4px 0 2px}
 .psub{font-family:Helvetica,Arial,sans-serif;color:#77726a;font-size:11.5px;margin-bottom:10px}
 .pnotes{white-space:pre-wrap;font-family:Helvetica,Arial,sans-serif;font-size:11.5px;color:#25292c;margin:10px 0 0}
+/* ---- spec builder: full spec tab ---- */
+.modetabs{align-self:flex-start}
+.full-opts{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px;font-size:11.5px}
+.full-opts .spacer{flex:1}
+.chk{display:inline-flex;align-items:center;gap:4px;color:var(--text);cursor:pointer}
+.chk input{accent-color:var(--accent)}
+.tb.ed.full select{width:150px}
+.tb.ed input.calc{color:var(--muted);font-style:italic;border-style:dashed}
+.warnline{color:var(--accent);font-size:11px;margin:6px 0 0;min-height:14px}
+.full-btns{display:flex;gap:6px;margin-top:6px}
 
 
 </style>
@@ -232,13 +242,20 @@ main{grid-template-columns:400px 1fr}
       <div id="lib"></div></div>
   </aside>
   <section class="view">
-    <div class="card"><h3>Parameters <span class="sub">every cell is free text: 5,500 · 45 – 70 · 12.0 max · n/a</span></h3>
+    <div class="tabs modetabs" id="mode"><button data-mode="offer" class="on">Offer spec (min / max)</button><button data-mode="full">Full spec (by basis)</button></div>
+    <div class="card" id="offer-card"><h3>Parameters <span class="sub">every cell is free text: 5,500 · 45 – 70 · 12.0 max · n/a</span></h3>
       <div class="scroll" id="rows"></div>
       <button class="btn small addrow" id="add">+ Add parameter</button>
       <p class="foot">Rows you leave empty, and value columns nobody uses, are left off the PDF, so there is no need to delete the standard rows you don't need.</p></div>
+    <div class="card" id="full-card" hidden><h3>Full spec <span class="sub">one value per basis: type what you have, empty cells are calculated (grey) once moisture is filled in</span></h3>
+      <div class="full-opts" id="full-opts"></div>
+      <div class="scroll" id="full-rows"></div>
+      <p class="warnline" id="full-why"></p>
+      <div class="full-btns"><button class="btn small" id="full-add">+ Add parameter</button><button class="btn small" id="full-reset">Clear values</button></div>
+      <p class="foot">Moisture row: total moisture goes in ARB, inherent moisture in ADB. Ash is needed for DAF. Net CV uses the hydrogen row, or 5.0% DAF if it's empty. Typing in a grey cell overrides it; clearing it brings the calculation back.</p></div>
     <div class="card paper">
       <div class="paper-head"><div id="sheet-logo"></div>
-        <div class="paper-title"><b>PRODUCT SPECIFICATION</b><span>preview</span></div></div>
+        <div class="paper-title"><b id="p-kind">PRODUCT SPECIFICATION</b><span>preview</span></div></div>
       <div class="ptitle" id="p-title"></div><div class="psub" id="p-sub"></div>
       <div class="scroll" id="p-table"></div>
       <p class="pnotes" id="p-notes"></p>
@@ -431,6 +448,201 @@ function restoreLogo() {
 
 
 /* ============================================================================
+   COAL QUALITY ENGINE
+   Pure calculation, no DOM.
+
+   Bases (ISO 1170 / ASTM D3180):
+     AR   as received          moisture = total moisture TM
+     AD   air dried            moisture = inherent moisture IM (the lab basis)
+     DB   dry                  moisture = 0
+     DAF  dry, ash free        moisture = 0, ash = 0
+   Gross -> net (constant pressure, simplified ISO 1928):
+     net = gross - 5.83 x (M + 8.937 x H)          kcal/kg, M and H in %
+   5.83 kcal/kg per % is the latent heat of water at 25 C (2442 kJ/kg);
+   8.937 is the mass of water formed per unit mass of hydrogen burned.
+   ========================================================================= */
+
+const KCAL_KJ = 4.1868;
+const LATENT = 2442 / KCAL_KJ / 100;   // 5.833 kcal/kg per 1% of water
+const H2O_PER_H = 8.937;
+
+const BASES = ['ar', 'ad', 'db', 'daf'];
+const CV_BASES = {
+  NAR: { basis: 'ar', net: true, label: 'NAR - net as received' },
+  GAR: { basis: 'ar', net: false, label: 'GAR - gross as received' },
+  NAD: { basis: 'ad', net: true, label: 'NAD - net air dried' },
+  GAD: { basis: 'ad', net: false, label: 'GAD - gross air dried' },
+  GDB: { basis: 'db', net: false, label: 'GDB - gross dry' },
+  NDB: { basis: 'db', net: true, label: 'NDB - net dry' },
+  GDAF: { basis: 'daf', net: false, label: 'GDAF - gross dry ash free' },
+};
+
+/** Factor that converts a property from the AD basis to `basis`. */
+function fromAd(basis, q) {
+  const { tm, im, ashAd } = q;
+  switch (basis) {
+    case 'ar': return (100 - tm) / (100 - im);
+    case 'ad': return 1;
+    case 'db': return 100 / (100 - im);
+    case 'daf': return 100 / (100 - im - ashAd);
+  }
+  throw new Error('unknown basis ' + basis);
+}
+
+function moisture(basis, q) {
+  return basis === 'ar' ? q.tm : basis === 'ad' ? q.im : 0;
+}
+
+/** Ash, sulphur and volatile matter on every basis (inputs are AD). */
+function proximate(q) {
+  const out = {};
+  BASES.forEach(b => {
+    const f = fromAd(b, q);
+    out[b] = {
+      m: moisture(b, q),
+      ash: b === 'daf' ? 0 : q.ashAd * f,
+      s: q.sAd * f,
+      vm: q.vmAd * f,
+      fc: 100 - moisture(b, q) - (b === 'daf' ? 0 : q.ashAd * f) - q.vmAd * f,
+    };
+  });
+  return out;
+}
+
+/** Hydrogen (excluding moisture) on a basis, from the DAF value. */
+function hydrogen(basis, q) {
+  if (basis === 'daf') return q.hDaf;
+  return q.hDaf * fromAd(basis, q) / fromAd('daf', q);
+}
+
+/** Gross minus net on a basis, kcal/kg. */
+function netDeduction(basis, q) {
+  return LATENT * (moisture(basis, q) + H2O_PER_H * hydrogen(basis, q));
+}
+
+/** Gross CV on the air-dried basis from a value on any basis. */
+function toGad(value, cvBasis, q) {
+  const cb = CV_BASES[cvBasis];
+  if (!cb) throw new Error('unknown CV basis ' + cvBasis);
+  const gross = cb.net ? value + netDeduction(cb.basis, q) : value;
+  return gross / fromAd(cb.basis, q);
+}
+
+/** Gross and net CV on every basis. */
+function cvTable(value, cvBasis, q) {
+  const gad = toGad(value, cvBasis, q);
+  const out = {};
+  BASES.forEach(b => {
+    const gross = gad * fromAd(b, q);
+    out[b] = { gross, net: gross - netDeduction(b, q) };
+  });
+  return out;
+}
+
+/** One calorific value (kcal/kg) in every common unit. */
+function units(kcal) {
+  const mj = kcal * KCAL_KJ / 1000;
+  return {
+    kcal,
+    mjkg: mj,                 // MJ/kg = GJ/t
+    btulb: kcal * 1.8,        // 1 kcal/kg = 1.8 Btu/lb
+    mmbtut: mj * 0.947817,    // MMBtu per tonne
+    mwht: mj / 3.6,           // MWh per tonne
+  };
+}
+
+/* ---------- input model ---------------------------------------------------
+   Every value arrives with the basis it was reported on, as on a lab
+   certificate:  { ash: 12.5, ashB: 'db', vm: 26, vmB: 'db', s: 0.8, sB: 'db',
+   cv: 7050, cvB: 'db', cvNet: false, h: 5, hB: 'daf', tm: 11, im: 3 }.
+   Total moisture is always as received, inherent moisture always air dried.
+   ------------------------------------------------------------------------- */
+
+/** Convert a value reported on basis `b` to air dried. Ash must already be
+    known (in q.ashAd) before anything is converted from the DAF basis. */
+function toAd(value, b, q) {
+  return value / fromAd(b, q);
+}
+
+/** Inputs on mixed bases -> the air-dried set the converters work from. */
+function normalize(s) {
+  const base = { tm: s.tm, im: s.im };
+  if (s.ashB === 'daf') throw new Error('ash cannot be given on a dry ash-free basis');
+  const ashAd = toAd(s.ash, s.ashB, base);
+  const q = { ...base, ashAd };
+  q.vmAd = toAd(s.vm, s.vmB, q);
+  q.sAd = toAd(s.s, s.sB, q);
+  q.hDaf = s.h * fromAd('daf', q) / fromAd(s.hB, q);
+  return q;
+}
+
+function cvKey(b, net) {
+  return { ar: net ? 'NAR' : 'GAR', ad: net ? 'NAD' : 'GAD', db: net ? 'NDB' : 'GDB', daf: 'GDAF' }[b];
+}
+
+function compute(s) {
+  const errs = validate(s);
+  if (errs.length) return { errs };
+  const q = normalize(s);
+  const cv = cvTable(s.cv, cvKey(s.cvB, s.cvNet && s.cvB !== 'daf'), q);
+  const prox = proximate(q);
+  const nar = cv.ar.net, gar = cv.ar.gross;
+  return { errs: [], q, cv, prox, nar, gar, garMinusNar: gar - nar,
+    units: { nar: units(nar), gar: units(gar) },
+    h: Object.fromEntries(BASES.map(b => [b, hydrogen(b, q)])) };
+}
+
+function validate(s) {
+  const e = [];
+  const num = v => typeof v === 'number' && isFinite(v);
+  if (!(num(s.cv) && s.cv > 0)) e.push('Enter a calorific value.');
+  if (!(num(s.tm) && s.tm >= 0 && s.tm < 70)) e.push('Total moisture (ARB) must be between 0 and 70%.');
+  if (!(num(s.im) && s.im >= 0 && s.im <= s.tm)) e.push('Inherent moisture (ADB) must be between 0 and the total moisture.');
+  if (!(num(s.ash) && s.ash >= 0 && s.ash < 70)) e.push('Ash must be between 0 and 70%.');
+  if (s.ashB === 'daf') e.push('Ash cannot be on a dry ash-free basis.');
+  if (!(num(s.vm) && s.vm >= 0 && s.vm < 80)) e.push('Volatile matter must be between 0 and 80%.');
+  if (!(num(s.s) && s.s >= 0 && s.s < 10)) e.push('Sulphur must be between 0 and 10%.');
+  if (!(num(s.h) && s.h >= 0 && s.h < 10)) e.push('Hydrogen must be between 0 and 10%.');
+  if (!e.length) {
+    const q = normalize(s);
+    if (q.im + q.ashAd + q.vmAd >= 100) e.push('Moisture, ash and volatile matter add up to more than 100% - check the bases.');
+  }
+  return e;
+}
+
+/* ---------- spec check ----------------------------------------------------- */
+const PNAME = { nar: 'Net CV (NAR)', gar: 'Gross CV (GAR)', tm: 'Total moisture', im: 'Inherent moisture',
+  vm: 'Volatile matter', ash: 'Ash', s: 'Sulphur', hgi: 'HGI', idt: 'Ash fusion IDT' };
+const BNAME = { ar: 'ARB', ad: 'ADB', db: 'DB', daf: 'DAF' };
+
+/** Compare a result with a spec's limits. extra = { hgi, idt } (optional, may be blank). */
+function specCheck(r, spec, extra = {}) {
+  return spec.limits.map(l => {
+    let v = null, unit = '%', dec = 1;
+    switch (l.p) {
+      case 'nar': v = r.nar; unit = 'kcal/kg'; dec = 0; break;
+      case 'gar': v = r.gar; unit = 'kcal/kg'; dec = 0; break;
+      case 'tm': v = r.prox.ar.m; break;
+      case 'im': v = r.prox.ad.m; break;
+      case 'vm': case 'ash': v = r.prox[l.b][l.p]; break;
+      case 's': v = r.prox[l.b].s; dec = 2; break;
+      case 'hgi': v = isFinite(extra.hgi) && extra.hgi !== null ? extra.hgi : null; unit = ''; dec = 0; break;
+      case 'idt': v = isFinite(extra.idt) && extra.idt !== null ? extra.idt : null; unit = '°C'; dec = 0; break;
+    }
+    const lim = [l.min !== undefined && l.min !== null ? `min ${fmtN(l.min, dec)}` : '',
+      l.max !== undefined ? `max ${fmtN(l.max, dec)}` : ''].filter(Boolean).join(' / ');
+    const ok = v === null ? null : (l.min === undefined || l.min === null || v >= l.min - 1e-9) && (l.max === undefined || v <= l.max + 1e-9);
+    const label = PNAME[l.p] + (l.b ? ` (${BNAME[l.b]})` : (l.p === 'tm' ? ' (ARB)' : ''));
+    return { label, limit: lim + (unit && lim ? ' ' + unit : ''), value: v, valueText: v === null ? 'not given' : fmtN(v, dec) + (unit ? ' ' + unit : ''), ok };
+  });
+}
+function fmtN(v, d) { return d === 0 ? Math.round(v).toLocaleString('en-US') : v.toFixed(d); }
+
+
+
+
+
+/* ============================================================================
    SPEC SHEET PDF
    A4 sheet: header (logo or company name), particulars, the quality on ARB,
    ADB and DB (the same rows as the screen), the spec check, notes, footer.
@@ -583,6 +795,237 @@ function buildSpecSheet(state, r, rows, chk, now = new Date(), logo = null) {
 
 
 /* ============================================================================
+   FULL SPEC (by basis)
+   One row per parameter, one column per basis (ARB, ADB, DB, DAF). Values
+   are typed in; any cell left empty can be calculated from the typed ones:
+     moisture row  -> TM (ARB) and IM (ADB) set the moisture bases
+     ash row       -> ash (ADB) is also needed for the DAF column
+     'prop' rows   -> scale with the basis (ash, VM, FC, S, gross CV, H ...)
+     'net' rows    -> net CV via gross, with hydrogen from a hydrogen row or
+                      5.0% DAF assumed
+     'none' rows   -> one value, not basis dependent (HGI, IDT, size)
+     'manual' rows -> never calculated
+   Uses fromAd / netDeduction from engine.js.
+   ========================================================================= */
+
+const FULL_BASES = [['ar', 'ARB'], ['ad', 'ADB'], ['db', 'DB'], ['daf', 'DAF']];
+const KINDS = [['prop', 'Scales with basis'], ['net', 'Net calorific value'], ['moist', 'Moisture (TM / IM)'],
+  ['ash', 'Ash'], ['none', 'Single value'], ['manual', 'Type every cell']];
+const CV_TAGS = { gross: { ar: 'GAR', ad: 'GAD', db: 'GDB', daf: 'GDAF' }, net: { ar: 'NAR', ad: 'NAD', db: 'NDB', daf: 'NDAF' } };
+const H_DEFAULT_DAF = 5.0;
+
+function fullDefaultRows() {
+  const e = () => ({ ar: '', ad: '', db: '', daf: '' });
+  return [
+    { label: 'Gross calorific value', unit: 'kcal/kg', kind: 'prop', cv: 'gross', v: e() },
+    { label: 'Net calorific value', unit: 'kcal/kg', kind: 'net', cv: 'net', v: e() },
+    { label: 'Moisture', unit: '%', kind: 'moist', v: e() },
+    { label: 'Ash', unit: '%', kind: 'ash', v: e() },
+    { label: 'Volatile matter', unit: '%', kind: 'prop', v: e() },
+    { label: 'Fixed carbon', unit: '%', kind: 'prop', v: e() },
+    { label: 'Total sulphur', unit: '%', kind: 'prop', v: e() },
+    { label: 'Hydrogen', unit: '%', kind: 'prop', role: 'h', v: e() },
+    { label: 'HGI', unit: '', kind: 'none', v: e() },
+    { label: 'Ash fusion IDT (reducing)', unit: '°C', kind: 'none', v: e() },
+  ];
+}
+function fullDefault() {
+  return { cols: { ar: true, ad: true, db: true, daf: true }, auto: true, rows: fullDefaultRows() };
+}
+
+const num = s => {
+  const t = String(s === undefined || s === null ? '' : s).replace(/,/g, '').trim();
+  return /^[-+]?\d*\.?\d+$/.test(t) ? parseFloat(t) : null;
+};
+const decimals = s => { const m = String(s).replace(/,/g, '').match(/\.(\d+)/); return m ? m[1].length : 0; };
+const fmtLike = (v, d, thousands) => thousands ? Math.round(v).toLocaleString('en-US') : v.toFixed(d);
+
+/** Work out every cell: { cells[i][b] = { text, calc }, basis: {tm, im, ashAd, hDaf, hAssumed} | null, why } */
+function fullCalc(full) {
+  const rows = full.rows;
+  const cells = rows.map(r => Object.fromEntries(FULL_BASES.map(([b]) => [b, { text: String(r.v[b] || ''), calc: false }])));
+  const out = { cells, basis: null, why: '' };
+  if (!full.auto) return out;
+
+  // moisture: TM on ARB, IM on ADB
+  const mi = rows.findIndex(r => r.kind === 'moist');
+  const tm = mi >= 0 ? num(rows[mi].v.ar) : null, im = mi >= 0 ? num(rows[mi].v.ad) : null;
+  if (tm === null || im === null) { out.why = 'Enter total moisture (ARB) and inherent moisture (ADB) on the moisture row to calculate the other bases.'; return out; }
+  if (im > tm) { out.why = 'Inherent moisture is higher than total moisture: check the moisture row.'; return out; }
+  const q = { tm, im, ashAd: null };
+  // ash on ADB (needed for DAF), from whichever of ARB / ADB / DB was typed
+  const ai = rows.findIndex(r => r.kind === 'ash');
+  if (ai >= 0) {
+    const src = ['ad', 'ar', 'db'].find(b => num(rows[ai].v[b]) !== null);
+    if (src) q.ashAd = num(rows[ai].v[src]) / fromAd(src, { tm, im, ashAd: 0 });
+  }
+  const hasDaf = q.ashAd !== null && q.im + q.ashAd < 100;
+  const qq = hasDaf ? q : { ...q, ashAd: 0 };
+  const can = b => b !== 'daf' || hasDaf;
+  const toB = (v, from, to) => v * fromAd(to, qq) / fromAd(from, qq);
+
+  // hydrogen for net CV: a hydrogen row, else assumed
+  const hi = rows.findIndex(r => r.role === 'h' || /^hydrogen/i.test(r.label));
+  let hDaf = H_DEFAULT_DAF, hAssumed = true;
+  if (hi >= 0 && hasDaf) {
+    const src = FULL_BASES.map(([b]) => b).find(b => num(rows[hi].v[b]) !== null);
+    if (src) { hDaf = toB(num(rows[hi].v[src]), src, 'daf'); hAssumed = false; }
+  }
+  const qh = { ...qq, hDaf };
+  out.basis = { tm, im, ashAd: hasDaf ? q.ashAd : null, hDaf, hAssumed };
+
+  // calorific value: gross on ADB from a typed gross value, else from a typed net
+  // value, so the gross and net rows fill each other
+  const firstTyped = r => r ? FULL_BASES.map(([b]) => b).find(b => num(r.v[b]) !== null && (b !== 'daf' || hasDaf)) : undefined;
+  const gRow = rows.find(r => r.cv === 'gross'), nRow = rows.find(r => r.cv === 'net' || r.kind === 'net');
+  let grossAd = null;
+  const gs = firstTyped(gRow), ns = firstTyped(nRow);
+  if (gs) grossAd = num(gRow.v[gs]) / fromAd(gs, qh);
+  else if (ns) grossAd = (num(nRow.v[ns]) + netDeduction(ns, qh)) / fromAd(ns, qh);
+
+  rows.forEach((r, i) => {
+    const typed = FULL_BASES.map(([b]) => b).filter(b => num(r.v[b]) !== null);
+    const fill = (b, v, d, th) => { if (!cells[i][b].text && can(b)) cells[i][b] = { text: fmtLike(v, d, th), calc: true }; };
+    if (r.cv && grossAd !== null) {
+      const th = !r.unit || /kcal|btu/i.test(r.unit);
+      FULL_BASES.forEach(([b]) => {
+        if (!can(b)) return;
+        const g = grossAd * fromAd(b, qh);
+        fill(b, r.cv === 'gross' ? g : g - netDeduction(b, qh), 0, th);
+      });
+      return;
+    }
+    switch (r.kind) {
+      case 'moist':
+        fill('db', 0, 1); fill('daf', 0, 1);
+        break;
+      case 'ash':
+      case 'prop': {
+        const src = typed[0];
+        if (!src || (src === 'daf' && !hasDaf)) break;
+        const v = num(r.v[src]), d = decimals(r.v[src]), th = r.unit && /kcal|btu/i.test(r.unit);
+        FULL_BASES.forEach(([b]) => { if (r.kind === 'ash' && b === 'daf') fill(b, 0, d); else fill(b, toB(v, src, b), d, th); });
+        break;
+      }
+      case 'net': {
+        const src = typed[0];
+        if (!src || (src === 'daf' && !hasDaf)) break;
+        const grossSrc = num(r.v[src]) + netDeduction(src, qh);
+        const grossAd = grossSrc / fromAd(src, qh);
+        const th = !r.unit || /kcal|btu/i.test(r.unit);
+        FULL_BASES.forEach(([b]) => { if (can(b)) fill(b, grossAd * fromAd(b, qh) - netDeduction(b, qh), 0, th); });
+        break;
+      }
+      default: break;   // 'none' and 'manual' are never calculated
+    }
+  });
+  // fixed carbon by difference, on any basis where it wasn't typed or scaled
+  const fci = rows.findIndex(r => /^fixed carbon/i.test(r.label) && r.kind !== 'manual');
+  const vmi = rows.findIndex(r => /^volatile/i.test(r.label));
+  if (fci >= 0 && vmi >= 0 && mi >= 0 && ai >= 0) {
+    FULL_BASES.forEach(([b]) => {
+      if (cells[fci][b].text || !can(b)) return;
+      const m = num(cells[mi][b].text), a = num(cells[ai][b].text), v = num(cells[vmi][b].text);
+      if (m !== null && a !== null && v !== null) cells[fci][b] = { text: (100 - m - a - v).toFixed(Math.max(1, decimals(cells[vmi][b].text))), calc: true };
+    });
+  }
+  if (!hasDaf) out.why = 'Enter ash on the ash row to calculate the DAF column.';
+  return out;
+}
+
+/* ---------- PDF -------------------------------------------------------------- */
+function buildFullSpec(spec, logo = null, now = new Date()) {
+  const full = spec.full;
+  const company = (spec.company || '').trim();
+  const doc = new PdfDoc([company, 'Coal specification', spec.product].filter(Boolean).join(' - '));
+  const date = (spec.date || '').trim() || now.toISOString().slice(0, 10);
+  const cols = FULL_BASES.filter(([b]) => full.cols[b]);
+  const calc = fullCalc(full);
+
+  const HH = 78;
+  if (logo) {
+    const s = Math.min(230 / logo.w, 52 / logo.h);
+    doc.image(logo.jpeg, logo.w, logo.h, M, (HH - logo.h * s) / 2 + 2, logo.w * s, logo.h * s);
+  } else if (company) doc.text(M, 46, company, { size: 20, bold: true, color: RPT.ink });
+  doc.text(A4.w - M, 38, 'COAL SPECIFICATION', { size: 11, bold: true, align: 'right', color: RPT.ink });
+  doc.text(A4.w - M, 52, date, { size: 8.5, align: 'right', color: RPT.muted });
+  doc.rect(M, HH, CW, 2, RPT.accent);
+
+  let y = HH + 34;
+  doc.text(M, y, spec.product || 'Coal specification', { size: 16, bold: true, color: RPT.ink });
+  y += 22;
+  const parts = [['Origin', spec.origin], ['Delivery', spec.delivery], ['Reference', spec.reference], ['Prepared by', spec.preparedBy]]
+    .filter(([, v]) => String(v || '').trim());
+  parts.forEach(([k, v], i) => {
+    const x = M + (i % 2) * (CW / 2), yy = y + Math.floor(i / 2) * 15;
+    doc.text(x, yy, k, { size: 8, color: RPT.muted });
+    doc.text(x + 70, yy, v, { size: 9, bold: true });
+  });
+  y += Math.ceil(parts.length / 2) * 15 + 14;
+
+  y = sectionTitle(doc, y, 'Analysis', 'ARB = as received · ADB = air dried · DB = dry · DAF = dry ash free');
+  const unitW = 56, colW = Math.min(88, (CW - 200 - unitW) / Math.max(cols.length, 1));
+  const labelW = CW - unitW - cols.length * colW;
+  const rh = 17;
+  doc.rect(M, y, CW, rh, RPT.head);
+  doc.text(M + 6, y + 11.5, 'Parameter', { size: 8, bold: true });
+  doc.text(M + labelW + 6, y + 11.5, 'Unit', { size: 8, bold: true });
+  cols.forEach(([, l], j) => doc.text(M + labelW + unitW + (j + 1) * colW - 6, y + 11.5, l, { size: 8, bold: true, align: 'right' }));
+  y += rh;
+  let z = 0;
+  full.rows.forEach((r, i) => {
+    if (!String(r.label || '').trim()) return;
+    const vals = cols.map(([b]) => calc.cells[i][b]);
+    if (!vals.some(c => c.text.trim())) return;              // nothing to print
+    if (y > A4.h - 130) { doc.addPage(); y = 50; }
+    if (z++ % 2) doc.rect(M, y, CW, rh, RPT.zebra);
+    const strong = !!r.cv;
+    if (strong) doc.rect(M, y, 2.5, rh, RPT.accent);
+    doc.text(M + 6, y + 11.5, r.label, { size: 8.5, bold: strong });
+    doc.text(M + labelW + 6, y + 11.5, r.unit || '', { size: 8.5, color: RPT.muted });
+    vals.forEach((c, j) => {
+      const xr = M + labelW + unitW + (j + 1) * colW - 6;
+      doc.text(xr, y + 11.5, c.text, { size: 8.5, bold: strong, align: 'right' });
+      if (r.cv && c.text) doc.text(xr - 30, y + 11.5, CV_TAGS[r.cv][cols[j][0]], { size: 6, bold: true, align: 'right', color: RPT.accent });
+    });
+    y += rh;
+  });
+  doc.line(M, y, M + CW, y, { color: RPT.rule, w: 0.6 });
+  y += 12;
+  const anyCalc = calc.cells.some(row => FULL_BASES.some(([b]) => full.cols[b] && row[b].calc));
+  if (anyCalc && calc.basis) {
+    const b = calc.basis;
+    const txt = `Values not reported on a basis were converted per ISO 1170 from total moisture ${b.tm}% (ARB), inherent moisture ${b.im}% (ADB)` +
+      (b.ashAd !== null ? ` and ash ${b.ashAd.toFixed(1)}% (ADB)` : '') +
+      (full.rows.some(r => r.kind === 'net') ? `; net CV per ISO 1928 (simplified), hydrogen ${b.hDaf.toFixed(1)}% DAF${b.hAssumed ? ' (assumed)' : ''}.` : '.');
+    wrap(txt, 135).forEach(line => { doc.text(M, y, line, { size: 7.5, color: RPT.muted }); y += 10; });
+  }
+  y += 14;
+
+  if (String(spec.notes || '').trim()) {
+    y = sectionTitle(doc, y, 'Notes');
+    String(spec.notes).split(/\n/).forEach(par => wrap(par, 110).forEach(line => {
+      if (y > A4.h - 90) return;
+      doc.text(M, y + 4, line, { size: 8.5 }); y += 12;
+    }));
+  }
+
+  const pages = doc.pages.length;
+  doc.pages.forEach((p, i) => {
+    doc.cur = p;
+    const fy = A4.h - 50;
+    doc.line(M, fy, M + CW, fy, { color: RPT.rule, w: 0.6 });
+    doc.text(M, fy + 12, 'Typical values are indicative. Only the limits agreed in the sales contract are binding.', { size: 7, color: RPT.muted });
+    doc.text(M, A4.h - 20, [company, 'Coal specification', spec.reference || spec.product].filter(Boolean).join(' · '), { size: 7, bold: true, color: RPT.muted });
+    doc.text(A4.w - M, A4.h - 20, `Page ${i + 1} of ${pages}`, { size: 7, align: 'right', color: RPT.muted });
+  });
+  return doc;
+}
+
+
+
+
+/* ============================================================================
    PRODUCT SPECIFICATION PDF (spec builder)
    Same look as the converter's spec sheet: logo or company name, title,
    particulars, then the parameter table with only the value columns used.
@@ -690,7 +1133,7 @@ function buildProductSpec(spec, cols, logo = null, now = new Date()) {
 const $ = s => document.querySelector(s);
 const esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-const BASES = ['ARB', 'ADB', 'DB', 'DAF', '-'];
+const BASIS_CHOICES = ['ARB', 'ADB', 'DB', 'DAF', '-'];
 const VALUE_COLS = [['typ', 'Typical'], ['min', 'Min'], ['max', 'Max'], ['rej', 'Rejection']];
 
 /* The usual thermal coal parameters, labelled but with no values. */
@@ -724,10 +1167,13 @@ function blankSpec() {
     product: '', origin: '', delivery: '', reference: '', date: today(), preparedBy: recall('cqc.rptPreparedBy') || '',
     company: recall('cqc.rptCompany') || 'WSI Resources', notes: '',
     rows: STANDARD_ROWS.map(([label, basis, unit]) => ({ label, basis, unit, typ: '', min: '', max: '', rej: '' })),
+    full: fullDefault(),
   };
 }
 
 let spec = blankSpec();
+let tab = 'offer';                                  // 'offer' (min / max) or 'full' (by basis)
+const withFull = s => ({ ...s, full: s.full && Array.isArray(s.full.rows) ? s.full : fullDefault() });
 let dirty = false;
 
 /* ---------- library (this browser) --------------------------------------- */
@@ -759,7 +1205,7 @@ function renderRows() {
     h += `<tr data-i="${i}">
       <td class="mv"><button class="ico" data-up="${i}" title="Move up" ${i ? '' : 'disabled'}>&#9650;</button><button class="ico" data-down="${i}" title="Move down" ${i < spec.rows.length - 1 ? '' : 'disabled'}>&#9660;</button></td>
       <td><input class="w-label" data-f="label" value="${esc(r.label)}" maxlength="70"></td>
-      <td><select data-f="basis">${BASES.map(b => `<option ${b === r.basis ? 'selected' : ''}>${b}</option>`).join('')}</select></td>
+      <td><select data-f="basis">${BASIS_CHOICES.map(b => `<option ${b === r.basis ? 'selected' : ''}>${b}</option>`).join('')}</select></td>
       <td><input class="w-unit" data-f="unit" value="${esc(r.unit)}" maxlength="12"></td>
       ${VALUE_COLS.map(([k]) => `<td><input class="w-val" data-f="${k}" value="${esc(r[k])}" maxlength="24"></td>`).join('')}
       <td><button class="ico del" data-rm="${i}" title="Remove row">&#10005;</button></td></tr>`;
@@ -782,6 +1228,7 @@ function usedCols() {
   return cols.length ? cols : [VALUE_COLS[0]];
 }
 function renderPreview() {
+  if (tab === 'full') return renderFullPreview();
   const cols = usedCols();
   const rows = printedRows(spec);
   $('#p-title').textContent = spec.product || 'Product specification';
@@ -789,6 +1236,7 @@ function renderPreview() {
   $('#p-table').innerHTML = `<table class="tb sheet"><tr><th>Parameter</th><th>Basis</th><th>Unit</th>${cols.map(([, l]) => `<th class="n">${l}</th>`).join('')}</tr>` +
     rows.map(r => `<tr><td>${esc(r.label)}</td><td class="dimt">${esc(r.basis === '-' ? '' : r.basis)}</td><td class="dimt">${esc(r.unit)}</td>${cols.map(([k]) => `<td class="n">${esc(r[k])}</td>`).join('')}</tr>`).join('') + '</table>';
   $('#p-notes').textContent = spec.notes;
+  $('#p-kind').textContent = 'PRODUCT SPECIFICATION';
 }
 
 function showLogo() {
@@ -798,20 +1246,83 @@ function showLogo() {
 }
 
 function refresh() { readForm(); renderPreview(); if (!logo) showLogo(); }
-function rerender() { renderHeader(); renderRows(); renderPreview(); showLogo(); }
+function rerender() { renderHeader(); renderRows(); renderFull(); renderPreview(); showLogo(); }
+
+/* ---------- full spec (by basis) ------------------------------------------ */
+function renderFull() {
+  const f = spec.full;
+  const cols = FULL_BASES.filter(([b]) => f.cols[b]);
+  $('#full-opts').innerHTML = `<span class="lb">Columns</span>` +
+    FULL_BASES.map(([b, l]) => `<label class="chk"><input type="checkbox" data-col="${b}" ${f.cols[b] ? 'checked' : ''}> ${l}</label>`).join('') +
+    `<span class="spacer"></span><label class="chk"><input type="checkbox" id="full-auto" ${f.auto ? 'checked' : ''}> Calculate empty cells</label>`;
+  let h = `<table class="tb ed full"><tr><th></th><th>Parameter</th><th>Unit</th>${cols.map(([, l]) => `<th class="n">${l}</th>`).join('')}<th>Converts as</th><th></th></tr>`;
+  f.rows.forEach((r, i) => {
+    h += `<tr data-i="${i}">
+      <td class="mv"><button class="ico" data-fup="${i}" title="Move up" ${i ? '' : 'disabled'}>&#9650;</button><button class="ico" data-fdown="${i}" title="Move down" ${i < f.rows.length - 1 ? '' : 'disabled'}>&#9660;</button></td>
+      <td><input class="w-label" data-ff="label" value="${esc(r.label)}" maxlength="70"></td>
+      <td><input class="w-unit" data-ff="unit" value="${esc(r.unit)}" maxlength="12"></td>
+      ${cols.map(([b]) => `<td><input class="w-val" data-cell="${b}" maxlength="24"></td>`).join('')}
+      <td><select data-ff="kind" title="How empty cells in this row are calculated">${KINDS.map(([k, l]) => `<option value="${k}" ${k === r.kind ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
+      <td><button class="ico del" data-frm="${i}" title="Remove row">&#10005;</button></td></tr>`;
+  });
+  $('#full-rows').innerHTML = h + '</table>';
+  updateFullCells();
+}
+
+/** Typed values stay as typed; empty cells show the calculated value in grey. */
+function updateFullCells() {
+  const c = fullCalc(spec.full);
+  document.querySelectorAll('#full-rows tr[data-i]').forEach(tr => {
+    const i = +tr.dataset.i;
+    tr.querySelectorAll('[data-cell]').forEach(el => {
+      const cell = c.cells[i][el.dataset.cell];
+      el.classList.toggle('calc', cell.calc);
+      el.title = cell.calc ? 'Calculated - type to override' : '';
+      if (document.activeElement !== el) el.value = cell.text;
+    });
+  });
+  $('#full-why').textContent = spec.full.auto ? c.why : 'Calculation is off: every cell is exactly as typed.';
+  return c;
+}
+
+function renderFullPreview() {
+  const f = spec.full, cols = FULL_BASES.filter(([b]) => f.cols[b]);
+  const c = fullCalc(f);
+  $('#p-kind').textContent = 'COAL SPECIFICATION';
+  $('#p-title').textContent = spec.product || 'Coal specification';
+  $('#p-sub').textContent = [spec.origin && 'Origin: ' + spec.origin, spec.delivery, spec.reference].filter(Boolean).join(' · ');
+  let h = `<table class="tb sheet"><tr><th>Parameter</th><th>Unit</th>${cols.map(([, l]) => `<th class="n">${l}</th>`).join('')}</tr>`;
+  f.rows.forEach((r, i) => {
+    const vals = cols.map(([b]) => c.cells[i][b]);
+    if (!r.label.trim() || !vals.some(v => v.text.trim())) return;
+    h += `<tr class="${r.cv ? 'strong' : ''}"><td>${esc(r.label)}</td><td class="dimt">${esc(r.unit)}</td>` +
+      vals.map((v, j) => `<td class="n">${r.cv && v.text ? `<span class="tag">${CV_TAGS[r.cv][cols[j][0]]}</span>` : ''}${esc(v.text)}</td>`).join('') + '</tr>';
+  });
+  $('#p-table').innerHTML = h + '</table>';
+  $('#p-notes').textContent = spec.notes;
+}
+
+function setTab(t) {
+  tab = t;
+  document.querySelectorAll('#mode button').forEach(x => x.classList.toggle('on', x.dataset.mode === t));
+  $('#offer-card').hidden = t !== 'offer';
+  $('#full-card').hidden = t !== 'full';
+  renderPreview();
+}
 
 /* ---------- actions -------------------------------------------------------- */
 function downloadPdf() {
   readForm();
-  if (!spec.rows.some(r => r.label.trim() && VALUE_COLS.some(([k]) => String(r[k]).trim()))) {
-    alert('Enter at least one value first.'); return;
-  }
-  const doc = buildProductSpec(spec, usedCols(), logo);
+  const empty = tab === 'full'
+    ? !spec.full.rows.some(r => FULL_BASES.some(([k]) => String(r.v[k]).trim()))
+    : !spec.rows.some(r => r.label.trim() && VALUE_COLS.some(([k]) => String(r[k]).trim()));
+  if (empty) { alert('Enter at least one value first.'); return; }
+  const doc = tab === 'full' ? buildFullSpec(spec, logo) : buildProductSpec(spec, usedCols(), logo);
   const blob = new Blob([doc.bytes()], { type: 'application/pdf' });
   const slug = s => String(s || '').trim().replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = ['Specification', slug(spec.product), slug(spec.reference)].filter(Boolean).join('_') + '.pdf';
+  a.download = [tab === 'full' ? 'Coal-spec' : 'Specification', slug(spec.product), slug(spec.reference)].filter(Boolean).join('_') + '.pdf';
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
@@ -851,7 +1362,7 @@ function importSpecs(file) {
       let n = 0;
       Object.entries(specs).forEach(([k, s]) => {
         if (!s || !Array.isArray(s.rows)) return;
-        lib[k] = { ...blankSpec(), ...s, rows: s.rows.map(r => ({ label: '', basis: '-', unit: '', typ: '', min: '', max: '', rej: '', ...r })) };
+        lib[k] = { ...withFull({ ...blankSpec(), ...s }), rows: s.rows.map(r => ({ label: '', basis: '-', unit: '', typ: '', min: '', max: '', rej: '', ...r })) };
         n++;
       });
       saveLibrary(lib); renderLibrary();
@@ -908,7 +1419,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const lib = library();
     if (b.dataset.load !== undefined) {
       if (dirty && !confirm('Load this spec? Unsaved changes will be lost.')) return;
-      spec = JSON.parse(JSON.stringify(lib[b.dataset.load])); dirty = false; rerender();
+      spec = withFull(JSON.parse(JSON.stringify(lib[b.dataset.load]))); dirty = false; rerender();
     } else if (b.dataset.del !== undefined) {
       if (!confirm(`Delete "${b.dataset.del}" from this browser?`)) return;
       delete lib[b.dataset.del]; saveLibrary(lib); renderLibrary();
@@ -917,6 +1428,51 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#logo-file').addEventListener('change', e => { if (e.target.files[0]) loadLogo(e.target.files[0], true); e.target.value = ''; });
   $('#logo-clear').addEventListener('click', () => { logo = null; store('cqc.logo', 'none'); showLogo(); });
   $('#logo-reset').addEventListener('click', () => { store('cqc.logo', ''); logo = null; if (DEFAULT_LOGO) loadLogo(DEFAULT_LOGO, false); else showLogo(); });
+  // ---- full spec tab ----
+  document.querySelectorAll('#mode button').forEach(b => b.addEventListener('click', () => { readForm(); setTab(b.dataset.mode); }));
+  $('#full-opts').addEventListener('change', e => {
+    if (e.target.dataset.col) {
+      spec.full.cols[e.target.dataset.col] = e.target.checked;
+      if (!FULL_BASES.some(([b]) => spec.full.cols[b])) { spec.full.cols[e.target.dataset.col] = true; e.target.checked = true; }
+      renderFull();
+    } else if (e.target.id === 'full-auto') { spec.full.auto = e.target.checked; updateFullCells(); }
+    dirty = true; renderPreview();
+  });
+  const onFull = e => {
+    const tr = e.target.closest('tr[data-i]');
+    if (!tr) return;
+    const r = spec.full.rows[+tr.dataset.i];
+    if (e.target.dataset.cell) r.v[e.target.dataset.cell] = e.target.value.trim() === '' ? '' : e.target.value;
+    else if (e.target.dataset.ff) {
+      r[e.target.dataset.ff] = e.target.value;
+      if (e.target.dataset.ff === 'kind') { if (r.kind === 'net') r.cv = 'net'; else if (r.cv === 'net') delete r.cv; }
+    }
+    e.target.classList.remove('calc');
+    dirty = true; updateFullCells(); renderPreview();
+  };
+  $('#full-rows').addEventListener('input', onFull);
+  $('#full-rows').addEventListener('change', onFull);
+  // leaving a cell: show its calculated value again if it was cleared
+  $('#full-rows').addEventListener('focusout', () => setTimeout(updateFullCells, 0));
+  $('#full-rows').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const rows = spec.full.rows, i = +(b.dataset.fup ?? b.dataset.fdown ?? b.dataset.frm);
+    if (b.dataset.frm !== undefined) rows.splice(i, 1);
+    else if (b.dataset.fup !== undefined && i > 0) [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]];
+    else if (b.dataset.fdown !== undefined && i < rows.length - 1) [rows[i + 1], rows[i]] = [rows[i], rows[i + 1]];
+    dirty = true; renderFull(); renderPreview();
+  });
+  $('#full-add').addEventListener('click', () => {
+    spec.full.rows.push({ label: '', unit: '%', kind: 'prop', v: { ar: '', ad: '', db: '', daf: '' } });
+    renderFull(); renderPreview();
+    const ins = document.querySelectorAll('#full-rows .w-label'); ins[ins.length - 1].focus();
+  });
+  $('#full-reset').addEventListener('click', () => {
+    if (!confirm('Clear every value in the full spec?')) return;
+    spec.full = fullDefault(); dirty = true; renderFull(); renderPreview();
+  });
+
   window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
 });
 

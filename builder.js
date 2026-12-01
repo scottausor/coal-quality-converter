@@ -11,7 +11,7 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-const BASES = ['ARB', 'ADB', 'DB', 'DAF', '-'];
+const BASIS_CHOICES = ['ARB', 'ADB', 'DB', 'DAF', '-'];
 const VALUE_COLS = [['typ', 'Typical'], ['min', 'Min'], ['max', 'Max'], ['rej', 'Rejection']];
 
 /* The usual thermal coal parameters, labelled but with no values. */
@@ -45,10 +45,13 @@ function blankSpec() {
     product: '', origin: '', delivery: '', reference: '', date: today(), preparedBy: recall('cqc.rptPreparedBy') || '',
     company: recall('cqc.rptCompany') || 'WSI Resources', notes: '',
     rows: STANDARD_ROWS.map(([label, basis, unit]) => ({ label, basis, unit, typ: '', min: '', max: '', rej: '' })),
+    full: fullDefault(),
   };
 }
 
 let spec = blankSpec();
+let tab = 'offer';                                  // 'offer' (min / max) or 'full' (by basis)
+const withFull = s => ({ ...s, full: s.full && Array.isArray(s.full.rows) ? s.full : fullDefault() });
 let dirty = false;
 
 /* ---------- library (this browser) --------------------------------------- */
@@ -80,7 +83,7 @@ function renderRows() {
     h += `<tr data-i="${i}">
       <td class="mv"><button class="ico" data-up="${i}" title="Move up" ${i ? '' : 'disabled'}>&#9650;</button><button class="ico" data-down="${i}" title="Move down" ${i < spec.rows.length - 1 ? '' : 'disabled'}>&#9660;</button></td>
       <td><input class="w-label" data-f="label" value="${esc(r.label)}" maxlength="70"></td>
-      <td><select data-f="basis">${BASES.map(b => `<option ${b === r.basis ? 'selected' : ''}>${b}</option>`).join('')}</select></td>
+      <td><select data-f="basis">${BASIS_CHOICES.map(b => `<option ${b === r.basis ? 'selected' : ''}>${b}</option>`).join('')}</select></td>
       <td><input class="w-unit" data-f="unit" value="${esc(r.unit)}" maxlength="12"></td>
       ${VALUE_COLS.map(([k]) => `<td><input class="w-val" data-f="${k}" value="${esc(r[k])}" maxlength="24"></td>`).join('')}
       <td><button class="ico del" data-rm="${i}" title="Remove row">&#10005;</button></td></tr>`;
@@ -103,6 +106,7 @@ function usedCols() {
   return cols.length ? cols : [VALUE_COLS[0]];
 }
 function renderPreview() {
+  if (tab === 'full') return renderFullPreview();
   const cols = usedCols();
   const rows = printedRows(spec);
   $('#p-title').textContent = spec.product || 'Product specification';
@@ -110,6 +114,7 @@ function renderPreview() {
   $('#p-table').innerHTML = `<table class="tb sheet"><tr><th>Parameter</th><th>Basis</th><th>Unit</th>${cols.map(([, l]) => `<th class="n">${l}</th>`).join('')}</tr>` +
     rows.map(r => `<tr><td>${esc(r.label)}</td><td class="dimt">${esc(r.basis === '-' ? '' : r.basis)}</td><td class="dimt">${esc(r.unit)}</td>${cols.map(([k]) => `<td class="n">${esc(r[k])}</td>`).join('')}</tr>`).join('') + '</table>';
   $('#p-notes').textContent = spec.notes;
+  $('#p-kind').textContent = 'PRODUCT SPECIFICATION';
 }
 
 function showLogo() {
@@ -119,20 +124,83 @@ function showLogo() {
 }
 
 function refresh() { readForm(); renderPreview(); if (!logo) showLogo(); }
-function rerender() { renderHeader(); renderRows(); renderPreview(); showLogo(); }
+function rerender() { renderHeader(); renderRows(); renderFull(); renderPreview(); showLogo(); }
+
+/* ---------- full spec (by basis) ------------------------------------------ */
+function renderFull() {
+  const f = spec.full;
+  const cols = FULL_BASES.filter(([b]) => f.cols[b]);
+  $('#full-opts').innerHTML = `<span class="lb">Columns</span>` +
+    FULL_BASES.map(([b, l]) => `<label class="chk"><input type="checkbox" data-col="${b}" ${f.cols[b] ? 'checked' : ''}> ${l}</label>`).join('') +
+    `<span class="spacer"></span><label class="chk"><input type="checkbox" id="full-auto" ${f.auto ? 'checked' : ''}> Calculate empty cells</label>`;
+  let h = `<table class="tb ed full"><tr><th></th><th>Parameter</th><th>Unit</th>${cols.map(([, l]) => `<th class="n">${l}</th>`).join('')}<th>Converts as</th><th></th></tr>`;
+  f.rows.forEach((r, i) => {
+    h += `<tr data-i="${i}">
+      <td class="mv"><button class="ico" data-fup="${i}" title="Move up" ${i ? '' : 'disabled'}>&#9650;</button><button class="ico" data-fdown="${i}" title="Move down" ${i < f.rows.length - 1 ? '' : 'disabled'}>&#9660;</button></td>
+      <td><input class="w-label" data-ff="label" value="${esc(r.label)}" maxlength="70"></td>
+      <td><input class="w-unit" data-ff="unit" value="${esc(r.unit)}" maxlength="12"></td>
+      ${cols.map(([b]) => `<td><input class="w-val" data-cell="${b}" maxlength="24"></td>`).join('')}
+      <td><select data-ff="kind" title="How empty cells in this row are calculated">${KINDS.map(([k, l]) => `<option value="${k}" ${k === r.kind ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
+      <td><button class="ico del" data-frm="${i}" title="Remove row">&#10005;</button></td></tr>`;
+  });
+  $('#full-rows').innerHTML = h + '</table>';
+  updateFullCells();
+}
+
+/** Typed values stay as typed; empty cells show the calculated value in grey. */
+function updateFullCells() {
+  const c = fullCalc(spec.full);
+  document.querySelectorAll('#full-rows tr[data-i]').forEach(tr => {
+    const i = +tr.dataset.i;
+    tr.querySelectorAll('[data-cell]').forEach(el => {
+      const cell = c.cells[i][el.dataset.cell];
+      el.classList.toggle('calc', cell.calc);
+      el.title = cell.calc ? 'Calculated - type to override' : '';
+      if (document.activeElement !== el) el.value = cell.text;
+    });
+  });
+  $('#full-why').textContent = spec.full.auto ? c.why : 'Calculation is off: every cell is exactly as typed.';
+  return c;
+}
+
+function renderFullPreview() {
+  const f = spec.full, cols = FULL_BASES.filter(([b]) => f.cols[b]);
+  const c = fullCalc(f);
+  $('#p-kind').textContent = 'COAL SPECIFICATION';
+  $('#p-title').textContent = spec.product || 'Coal specification';
+  $('#p-sub').textContent = [spec.origin && 'Origin: ' + spec.origin, spec.delivery, spec.reference].filter(Boolean).join(' · ');
+  let h = `<table class="tb sheet"><tr><th>Parameter</th><th>Unit</th>${cols.map(([, l]) => `<th class="n">${l}</th>`).join('')}</tr>`;
+  f.rows.forEach((r, i) => {
+    const vals = cols.map(([b]) => c.cells[i][b]);
+    if (!r.label.trim() || !vals.some(v => v.text.trim())) return;
+    h += `<tr class="${r.cv ? 'strong' : ''}"><td>${esc(r.label)}</td><td class="dimt">${esc(r.unit)}</td>` +
+      vals.map((v, j) => `<td class="n">${r.cv && v.text ? `<span class="tag">${CV_TAGS[r.cv][cols[j][0]]}</span>` : ''}${esc(v.text)}</td>`).join('') + '</tr>';
+  });
+  $('#p-table').innerHTML = h + '</table>';
+  $('#p-notes').textContent = spec.notes;
+}
+
+function setTab(t) {
+  tab = t;
+  document.querySelectorAll('#mode button').forEach(x => x.classList.toggle('on', x.dataset.mode === t));
+  $('#offer-card').hidden = t !== 'offer';
+  $('#full-card').hidden = t !== 'full';
+  renderPreview();
+}
 
 /* ---------- actions -------------------------------------------------------- */
 function downloadPdf() {
   readForm();
-  if (!spec.rows.some(r => r.label.trim() && VALUE_COLS.some(([k]) => String(r[k]).trim()))) {
-    alert('Enter at least one value first.'); return;
-  }
-  const doc = buildProductSpec(spec, usedCols(), logo);
+  const empty = tab === 'full'
+    ? !spec.full.rows.some(r => FULL_BASES.some(([k]) => String(r.v[k]).trim()))
+    : !spec.rows.some(r => r.label.trim() && VALUE_COLS.some(([k]) => String(r[k]).trim()));
+  if (empty) { alert('Enter at least one value first.'); return; }
+  const doc = tab === 'full' ? buildFullSpec(spec, logo) : buildProductSpec(spec, usedCols(), logo);
   const blob = new Blob([doc.bytes()], { type: 'application/pdf' });
   const slug = s => String(s || '').trim().replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = ['Specification', slug(spec.product), slug(spec.reference)].filter(Boolean).join('_') + '.pdf';
+  a.download = [tab === 'full' ? 'Coal-spec' : 'Specification', slug(spec.product), slug(spec.reference)].filter(Boolean).join('_') + '.pdf';
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
@@ -172,7 +240,7 @@ function importSpecs(file) {
       let n = 0;
       Object.entries(specs).forEach(([k, s]) => {
         if (!s || !Array.isArray(s.rows)) return;
-        lib[k] = { ...blankSpec(), ...s, rows: s.rows.map(r => ({ label: '', basis: '-', unit: '', typ: '', min: '', max: '', rej: '', ...r })) };
+        lib[k] = { ...withFull({ ...blankSpec(), ...s }), rows: s.rows.map(r => ({ label: '', basis: '-', unit: '', typ: '', min: '', max: '', rej: '', ...r })) };
         n++;
       });
       saveLibrary(lib); renderLibrary();
@@ -229,7 +297,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const lib = library();
     if (b.dataset.load !== undefined) {
       if (dirty && !confirm('Load this spec? Unsaved changes will be lost.')) return;
-      spec = JSON.parse(JSON.stringify(lib[b.dataset.load])); dirty = false; rerender();
+      spec = withFull(JSON.parse(JSON.stringify(lib[b.dataset.load]))); dirty = false; rerender();
     } else if (b.dataset.del !== undefined) {
       if (!confirm(`Delete "${b.dataset.del}" from this browser?`)) return;
       delete lib[b.dataset.del]; saveLibrary(lib); renderLibrary();
@@ -238,5 +306,50 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#logo-file').addEventListener('change', e => { if (e.target.files[0]) loadLogo(e.target.files[0], true); e.target.value = ''; });
   $('#logo-clear').addEventListener('click', () => { logo = null; store('cqc.logo', 'none'); showLogo(); });
   $('#logo-reset').addEventListener('click', () => { store('cqc.logo', ''); logo = null; if (DEFAULT_LOGO) loadLogo(DEFAULT_LOGO, false); else showLogo(); });
+  // ---- full spec tab ----
+  document.querySelectorAll('#mode button').forEach(b => b.addEventListener('click', () => { readForm(); setTab(b.dataset.mode); }));
+  $('#full-opts').addEventListener('change', e => {
+    if (e.target.dataset.col) {
+      spec.full.cols[e.target.dataset.col] = e.target.checked;
+      if (!FULL_BASES.some(([b]) => spec.full.cols[b])) { spec.full.cols[e.target.dataset.col] = true; e.target.checked = true; }
+      renderFull();
+    } else if (e.target.id === 'full-auto') { spec.full.auto = e.target.checked; updateFullCells(); }
+    dirty = true; renderPreview();
+  });
+  const onFull = e => {
+    const tr = e.target.closest('tr[data-i]');
+    if (!tr) return;
+    const r = spec.full.rows[+tr.dataset.i];
+    if (e.target.dataset.cell) r.v[e.target.dataset.cell] = e.target.value.trim() === '' ? '' : e.target.value;
+    else if (e.target.dataset.ff) {
+      r[e.target.dataset.ff] = e.target.value;
+      if (e.target.dataset.ff === 'kind') { if (r.kind === 'net') r.cv = 'net'; else if (r.cv === 'net') delete r.cv; }
+    }
+    e.target.classList.remove('calc');
+    dirty = true; updateFullCells(); renderPreview();
+  };
+  $('#full-rows').addEventListener('input', onFull);
+  $('#full-rows').addEventListener('change', onFull);
+  // leaving a cell: show its calculated value again if it was cleared
+  $('#full-rows').addEventListener('focusout', () => setTimeout(updateFullCells, 0));
+  $('#full-rows').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const rows = spec.full.rows, i = +(b.dataset.fup ?? b.dataset.fdown ?? b.dataset.frm);
+    if (b.dataset.frm !== undefined) rows.splice(i, 1);
+    else if (b.dataset.fup !== undefined && i > 0) [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]];
+    else if (b.dataset.fdown !== undefined && i < rows.length - 1) [rows[i + 1], rows[i]] = [rows[i], rows[i + 1]];
+    dirty = true; renderFull(); renderPreview();
+  });
+  $('#full-add').addEventListener('click', () => {
+    spec.full.rows.push({ label: '', unit: '%', kind: 'prop', v: { ar: '', ad: '', db: '', daf: '' } });
+    renderFull(); renderPreview();
+    const ins = document.querySelectorAll('#full-rows .w-label'); ins[ins.length - 1].focus();
+  });
+  $('#full-reset').addEventListener('click', () => {
+    if (!confirm('Clear every value in the full spec?')) return;
+    spec.full = fullDefault(); dirty = true; renderFull(); renderPreview();
+  });
+
   window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
 });

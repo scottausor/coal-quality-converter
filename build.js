@@ -34,5 +34,5 @@ function page(template, files, out) {
 }
 
 page('template.html', ['style.css', 'params.js', 'specs.js', 'engine.js', 'pdf.js', 'logo.js', 'report.js', 'ui.js'], 'index.html');
-page('spec-template.html', ['style.css', 'pdf.js', 'logo.js', 'report.js', 'specreport.js', 'builder.js'], 'spec.html');
+page('spec-template.html', ['style.css', 'pdf.js', 'logo.js', 'engine.js', 'report.js', 'fullspec.js', 'specreport.js', 'builder.js'], 'spec.html');
 console.log(logoFile ? 'default logo: ' + logoFile : 'no default logo');

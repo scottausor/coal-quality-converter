@@ -194,3 +194,13 @@ main{grid-template-columns:400px 1fr}
 .ptitle{font-family:Helvetica,Arial,sans-serif;font-weight:700;font-size:18px;margin:4px 0 2px}
 .psub{font-family:Helvetica,Arial,sans-serif;color:#77726a;font-size:11.5px;margin-bottom:10px}
 .pnotes{white-space:pre-wrap;font-family:Helvetica,Arial,sans-serif;font-size:11.5px;color:#25292c;margin:10px 0 0}
+/* ---- spec builder: full spec tab ---- */
+.modetabs{align-self:flex-start}
+.full-opts{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px;font-size:11.5px}
+.full-opts .spacer{flex:1}
+.chk{display:inline-flex;align-items:center;gap:4px;color:var(--text);cursor:pointer}
+.chk input{accent-color:var(--accent)}
+.tb.ed.full select{width:150px}
+.tb.ed input.calc{color:var(--muted);font-style:italic;border-style:dashed}
+.warnline{color:var(--accent);font-size:11px;margin:6px 0 0;min-height:14px}
+.full-btns{display:flex;gap:6px;margin-top:6px}

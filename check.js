@@ -136,6 +136,58 @@ console.log('\n--- spec builder PDF');
   truthy('an unused value column is not printed', !pdf.includes('(Rejection)'));
 }
 
+console.log('\n--- full spec (by basis): calculated cells agree with the converter');
+{
+  const F = require('./fullspec.js');
+  Object.assign(global, E);
+  const full = F.fullDefault();
+  const row = l => full.rows.find(r => r.label === l);
+  // a dry-basis certificate, typed in as received
+  row('Moisture').v.ar = '11.0'; row('Moisture').v.ad = '3.0';
+  row('Gross calorific value').v.db = '7,050'; row('Ash').v.db = '15.2';
+  row('Volatile matter').v.db = '26.5'; row('Total sulphur').v.db = '0.85';
+  const c = F.fullCalc(full);
+  const cell = (l, b) => c.cells[full.rows.indexOf(row(l))][b];
+  const R = E.compute({ cv: 7050, cvB: 'db', cvNet: false, tm: 11, im: 3, ash: 15.2, ashB: 'db', vm: 26.5, vmB: 'db', s: 0.85, sB: 'db', h: 5, hB: 'daf' });
+  const n = t => parseFloat(String(t).replace(/,/g, ''));
+  ['ar', 'ad', 'daf'].forEach(b => near(`GCV ${b.toUpperCase()}`, n(cell('Gross calorific value', b).text), R.cv[b].gross, 0.5));
+  ['ar', 'ad', 'db', 'daf'].forEach(b => near(`NCV ${b.toUpperCase()} (H 5% DAF)`, n(cell('Net calorific value', b).text), R.cv[b].net, 0.5));
+  ['ar', 'ad'].forEach(b => near(`ash ${b.toUpperCase()}`, n(cell('Ash', b).text), R.prox[b].ash, 0.05));
+  ['ar', 'ad', 'daf'].forEach(b => near(`VM ${b.toUpperCase()}`, n(cell('Volatile matter', b).text), R.prox[b].vm, 0.05));
+  ['ar', 'ad', 'daf'].forEach(b => near(`sulphur ${b.toUpperCase()}`, n(cell('Total sulphur', b).text), R.prox[b].s, 0.005));
+  ['ar', 'ad', 'db'].forEach(b => near(`fixed carbon ${b.toUpperCase()} by difference`, n(cell('Fixed carbon', b).text), R.prox[b].fc, 0.1));
+  truthy('typed cells stay as typed', cell('Gross calorific value', 'db').text === '7,050' && !cell('Gross calorific value', 'db').calc);
+  truthy('calculated cells are flagged', cell('Ash', 'ar').calc && cell('Net calorific value', 'ar').calc);
+  truthy('DB and DAF moisture are zero', cell('Moisture', 'db').text === '0.0' && cell('Moisture', 'daf').text === '0.0');
+  truthy('DAF ash is zero', cell('Ash', 'daf').text === '0.0');
+  const noMoist = F.fullDefault(); noMoist.rows.find(r => r.label === 'Ash').v.ar = '14';
+  const cm = F.fullCalc(noMoist);
+  truthy('without moisture nothing is calculated, and it says why', /moisture/i.test(cm.why) && cm.cells.every(r => Object.values(r).every(x => !x.calc)));
+  const off = JSON.parse(JSON.stringify(full)); off.auto = false;
+  truthy('calculation off: only typed cells', F.fullCalc(off).cells.every(r => Object.values(r).every(x => !x.calc)));
+  const hTyped = JSON.parse(JSON.stringify(full)); hTyped.rows.find(r => r.role === 'h').v.daf = '5.5';
+  const RH = E.compute({ cv: 7050, cvB: 'db', cvNet: false, tm: 11, im: 3, ash: 15.2, ashB: 'db', vm: 26.5, vmB: 'db', s: 0.85, sB: 'db', h: 5.5, hB: 'daf' });
+  const ch = F.fullCalc(hTyped);
+  near('NAR uses a typed hydrogen (5.5% DAF)', n(ch.cells[hTyped.rows.findIndex(r => r.cv === 'net')].ar.text), RH.nar, 0.5);
+
+  // the PDF
+  const vm = require('vm');
+  const src = ['engine.js', 'report.js', 'fullspec.js'].map(f => fs.readFileSync(__dirname + '/' + f, 'utf8')).join('\n')
+    .replace(/if \(typeof module !== 'undefined'\) \{[\s\S]*?\n\}/g, '').replace(/if \(typeof module !== 'undefined'\)[^\n]*\n/g, '');
+  const ctx = { PdfDoc: require('./pdf.js').PdfDoc, A4: require('./pdf.js').A4 };
+  vm.createContext(ctx); vm.runInContext(src, ctx);
+  ctx.spec = { product: 'Full Spec Test', company: 'WSI Resources', date: '2026-12-01', notes: '', rows: [], full };
+  const pdf = vm.runInContext('buildFullSpec(spec, null).output()', ctx);
+  const sx = +pdf.match(/startxref\n(\d+)/)[1];
+  const offs = [...pdf.slice(sx).matchAll(/^(\d{10}) 00000 n $/gm)].map(m => +m[1]);
+  truthy('full spec PDF xref is valid', pdf.slice(sx, sx + 4) === 'xref' && offs.every((o, i) => pdf.slice(o).startsWith((i + 1) + ' 0 obj')));
+  truthy('ARB / ADB / DB / DAF columns and GDAF / NAR tags printed', ['(ARB)', '(ADB)', '(DB)', '(DAF)', '(GDAF)', '(NAR)', '(7,050)'].every(t => pdf.includes(t)));
+  truthy('conversion basis is stated on the sheet', pdf.includes('total moisture 11% \\(ARB\\)'));
+  ctx.spec.full = { ...full, cols: { ar: true, ad: false, db: true, daf: false } };
+  const pdf2 = vm.runInContext('buildFullSpec(spec, null).output()', ctx);
+  truthy('hidden columns are left off', !pdf2.includes('(ADB)') && !pdf2.includes('(DAF)') && pdf2.includes('(DB)'));
+}
+
 console.log('\n--- defaults');
 console.log('   ' + ['ar', 'ad', 'db'].map(b => b.toUpperCase() + ' G' + R1.cv[b].gross.toFixed(0) + ' / N' + R1.cv[b].net.toFixed(0)).join('   '));
 

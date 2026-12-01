@@ -37,8 +37,13 @@ coal without its water, not a different grade. Contracts and indices price NAR.
 
 ## Spec builder (`spec.html`)
 
-For a product specification you write yourself: nothing is calculated or
-carried over, every value is typed in.
+For a specification you write yourself, with nothing carried over from the
+supplier's sheet. Two tabs share the same header, saved specs and PDF style;
+**Download PDF** exports the tab that is open.
+
+### Offer spec (min / max)
+
+For offers: typical, min, max and rejection values, all typed in.
 
 1. **Header:** product name, origin, delivery point, your spec reference, date,
    prepared by. The company is WSI Resources with its logo by default.
@@ -52,6 +57,25 @@ carried over, every value is typed in.
 4. **Save** keeps the spec in this browser's list; **Export** writes all saved
    specs to a `.json` file, and **Import** reads one back (on another computer,
    or for a colleague).
+
+### Full spec (by basis)
+
+A full analysis with **ARB, ADB, DB and DAF as columns** (tick the ones to show)
+and one row per parameter: gross and net CV, moisture, ash, volatile matter,
+fixed carbon, sulphur, hydrogen, HGI, IDT, plus any you add.
+
+- Type each value in the column you have it on: a dry-basis certificate goes
+  in DB, a lab report in ADB, and so on.
+- With **Calculate empty cells** on, the rest fill in (in grey) once the
+  moisture row has total moisture in ARB and inherent moisture in ADB. The DAF
+  column also needs ash. Gross and net CV fill each other (hydrogen from the
+  hydrogen row, else 5.0% DAF, stated on the sheet). Fixed carbon is worked
+  out by difference.
+- Typing in a grey cell overrides it; clearing it brings the calculation back.
+  Turn calculation off to type every cell yourself.
+- **Converts as** on each row sets how it is calculated: scales with basis,
+  net CV, moisture, ash, a single value (HGI, IDT, size) or type every cell.
+- The PDF states the moisture, ash and hydrogen any calculated values came from.
 
 ## Default logo
 
@@ -81,7 +105,8 @@ assumed and the sheet says so. Full write-up in the Methodology tab.
 | `params.js` | input rows and defaults |
 | `ui.js` | the converter page: input table, sheet, spec check, PDF download |
 | `builder.js` | the spec builder page: header, parameter rows, saved specs, PDF download |
-| `specreport.js` | the spec builder's PDF layout |
+| `specreport.js` | the offer spec PDF layout |
+| `fullspec.js` | the full spec (by basis): cell calculation and PDF layout |
 | `logo.js` | shared: browser storage and the logo pipeline |
 | `report.js` | the PDF layout |
 | `pdf.js` | minimal PDF writer: text, lines, rectangles and JPEG images |
