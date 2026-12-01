@@ -1,43 +1,33 @@
-<h2>1. Bases</h2>
-<p>The same coal gives different numbers depending on how much water and ash are counted in the sample:</p>
-<span class="eq">as received (ar)   moisture = total moisture TM           what is loaded and paid for
-air dried (ad)     moisture = inherent moisture IM        what the lab measures
-dry (db)           no moisture
-dry ash free (daf) no moisture, no ash                    the organic coal itself</span>
-<p>Any property X moves between bases in proportion to the coal that isn't water or ash:</p>
-<span class="eq">X_ar  = X_ad × (100 − TM) ÷ (100 − IM)
-X_db  = X_ad × 100 ÷ (100 − IM)
-X_daf = X_ad × 100 ÷ (100 − IM − Ash_ad)</span>
+<h2>1. What it does</h2>
+<p>A lab certificate or a seller's offer reports each quality on some basis: as received (ARB), air dried (ADB) or dry (DB),
+and they are often mixed on one sheet. Pick the basis next to each value as printed, and the converter rebuilds the whole
+analysis on all three bases. It needs total moisture (always ARB) and inherent moisture (always ADB) to move between them.</p>
 
-<h2>2. Gross to net</h2>
-<p>Gross calorific value counts the heat recovered when the water in the flue gas condenses. Net leaves it out,
-because no boiler gets it back. The water comes from the coal's moisture and from burning its hydrogen:</p>
-<span class="eq">net = gross − 5.83 × (M + 8.937 × H)            kcal/kg, with M and H in % on the same basis</span>
-<p>5.83 kcal/kg per percent is the latent heat of water at 25 °C (2,442 kJ/kg). 8.937 is the mass of water formed by
-burning one unit of hydrogen. This is the constant-pressure form of ISO 1928 without the small oxygen and nitrogen
-term, which is worth a few kcal/kg. Hydrogen is entered on a dry ash-free basis because it varies little across a
-seam. If the analysis has no hydrogen, 5.0% daf is typical for bituminous coal.</p>
+<h2>2. Bases</h2>
+<span class="eq">ARB   moisture = total moisture TM           what is loaded and traded (NAR, GAR)
+ADB   moisture = inherent moisture IM        what the lab measures (GAD, NAD)
+DB    no moisture                            (GDB, NDB)</span>
+<p>Any property X moves between bases in proportion to the coal that is not water:</p>
+<span class="eq">X_ARB = X_ADB × (100 − TM) ÷ (100 − IM)
+X_DB  = X_ADB × 100 ÷ (100 − IM)</span>
+<p>So the same coal reads <b>higher on a dry basis</b>: a 6,000 kcal/kg NAR coal with 11% total moisture is about 7,040
+kcal/kg GDB. That is the same coal with the water taken out, not a different grade. Contracts and globalCOAL indices are
+priced on NAR, the ARB column.</p>
 
-<h2>3. Units</h2>
-<span class="eq">1 kcal/kg = 4.1868 kJ/kg = 1.8 Btu/lb
-MJ/kg = GJ/t          MMBtu/t = GJ/t × 0.947817          MWh/t = GJ/t ÷ 3.6</span>
+<h2>3. Gross to net</h2>
+<p>Gross calorific value counts the heat recovered when the water in the flue gas condenses; net leaves it out, because no
+boiler gets it back. The water comes from the coal's moisture and from burning its hydrogen:</p>
+<span class="eq">net = gross − 5.83 × (M + 8.937 × H)            kcal/kg, M and H in % on the same basis</span>
+<p>5.83 kcal/kg per percent is the latent heat of water at 25 °C (2,442 kJ/kg); 8.937 is the mass of water formed by burning
+one unit of hydrogen. This is the constant-pressure form of ISO 1928 without the small oxygen and nitrogen term. If the
+certificate has no hydrogen, 5.0% DAF is typical for bituminous coal; the sheet says when hydrogen was assumed.</p>
 
-<h2>4. Price</h2>
-<p>Seaborne indices are priced per tonne of a reference grade, usually 6,000 kcal/kg NAR. A cargo of another grade
-is normally settled <b>pro rata</b>: price × actual NAR ÷ reference NAR. Quality penalties are then deducted:</p>
-<span class="eq">sulphur penalty = (S_ar − limit) ÷ 0.1 × rate per 0.1%
-ash penalty     = (Ash_ar − limit) × rate per 1%</span>
-<p>Penalties and rejection limits are on the as-received basis here. Contracts differ: some set limits air dried,
-some use bands or steps instead of a straight line, and many cap the CV adjustment. The presets are generic
-illustrations, so put your contract's numbers in.</p>
+<h2>4. Specifications</h2>
+<p>The spec check uses the globalCOAL SCoTA summary table (NEWC, NCIG, High Ash Australia, RB1 to RB4, COL 5700,
+DES ARA by origin and FOB INDO 3800). Each limit is compared on the basis it is stated on, which is mostly ARB.
+globalCOAL publishes the table for convenience: the agreement itself governs.</p>
 
-<h2>5. Moisture is the expensive part</h2>
-<p>If the lab reports the CV air dried, every extra point of total moisture lowers NAR twice: the water dilutes the
-coal, and evaporating it takes heat. At around 6,000 NAR that is roughly 70 kcal/kg per point of moisture, more
-than 1% of the price. When the CV is entered as received, it was measured with the moisture in, so the model
-doesn't apply this a second time.</p>
-
-<h2>6. Checks</h2>
-<p><code>check.js</code> tests the unit factors, the basis conversions on a textbook example, that the proximate
-analysis sums to 100% on every basis, that converting from each of the six bases returns the same coal, and that the
-price arithmetic adds up.</p>
+<h2>5. Checks</h2>
+<p><code>check.js</code> tests the unit factors, the basis conversions on a textbook example, that the proximate analysis
+sums to 100% on every basis, that entering the same coal on ARB, ADB or DB gives the same sheet, the spec check, and the
+PDF's internal structure.</p>

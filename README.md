@@ -1,78 +1,75 @@
 # Coal Quality Converter
 
-Convert a coal analysis between every reporting basis and unit, then price it
-against an index with calorific-value, sulphur and ash adjustments. A single
-self-contained web page: no server, no install, no network.
+Type in a coal quality as you received it, with whatever basis each value is
+reported on, and get the full spec sheet on **ARB, ADB and DB**, checked
+against a globalCOAL SCoTA specification and downloadable as a PDF.
 
-**To use it:** double-click `index.html`.
+**To use it:** double-click `index.html`. No server, no install, no network.
 
 ```
 node build.js     rebuild index.html from the sources
-node check.js     run the engine assertions
+node check.js     run the assertions
 node serve.js     local preview on http://localhost:8139
 ```
 
-## What it does
+## How it works
 
-- **Every basis at once.** Enter a calorific value on any basis (NAR, GAR,
-  NAD, GAD, GDB or GDAF) plus the proximate analysis, and get gross and net CV,
-  moisture, ash, volatiles, fixed carbon and sulphur on as-received, air-dried,
-  dry and dry-ash-free bases.
-- **Every unit.** kcal/kg, MJ/kg (= GJ/t), Btu/lb, MMBtu/t and MWh/t.
-- **Price.** Scales an index price pro rata from its reference grade (6,000,
-  5,500 or 4,800 NAR), deducts sulphur and ash penalties, flags rejectable
-  cargoes, and shows the result in $/t, $/GJ, $/MMBtu and $/MWh, as a waterfall.
-- **Same energy, other grades.** What the cargo's energy price is worth per
-  tonne of 6,000 / 5,500 / 4,800 NAR coal and so on.
-- **Spec sheet PDF.** One click writes an A4 specification sheet: gross and
-  net calorific value (GAR/GAD/GDB, NAR/NAD/NDB) in kcal/kg, MJ/kg and Btu/lb on
-  ARB, ADB and DB; the proximate analysis, sulphur and hydrogen on the same
-  bases; and the indicative price build-up with spec status. Add your company
-  name and logo under *Spec sheet*: any image works, its white margin is
-  trimmed, and it is remembered in your browser (never uploaded, never in the
-  repo). The PDF is written by a small built-in generator (`pdf.js`), so it
-  works offline with no libraries.
-- **What moisture costs.** For a lab (air-dried) CV, how many kcal/kg and
-  dollars one extra point of total moisture takes off.
+1. **Enter the quality.** Calorific value (gross or net), total moisture (ARB),
+   inherent moisture (ADB), ash, volatile matter, sulphur, and optionally
+   hydrogen, HGI and ash fusion IDT. Next to each value, pick the basis printed
+   on the certificate: ARB, ADB or DB. **Set all to** switches every one at
+   once, for a certificate reported entirely on a dry basis.
+2. **Read the sheet.** Every value on ARB, ADB and DB side by side, with each
+   calorific value labelled by its basis: GAR / NAR, GAD / NAD, GDB / NDB.
+3. **Check it.** Pick a globalCOAL spec (RB1, RB2 5700, RB3, RB3 5200, RB4 4800,
+   NEWC, NCIG, High Ash Australia, COL 5700, FOB INDO 3800, DES ARA and DES ARA
+   5700 by origin). Each limit is compared on the basis it is stated on.
+4. **Download PDF.** An A4 spec sheet with the WSI Resources header (or any
+   company name and logo you set under *Spec sheet header*).
+
+A dry-basis value is always higher than the as-received one: a 6,000 kcal/kg
+NAR coal with 11% total moisture is about 7,030 kcal/kg GDB. That is the same
+coal without its water, not a different grade. Contracts and indices price NAR.
+
+## Default logo
+
+Put the logo next to `build.js` as `logo.png` (or `logo.jpg`) and run
+`node build.js`: it is embedded as the default header logo. Anyone can still
+choose a different image, or none, in the app; their choice is kept in their
+browser only. White margin around the image is trimmed automatically.
 
 ## The maths
 
 ```
-X_ar  = X_ad × (100 − TM) ÷ (100 − IM)            any property, AD → AR
-X_db  = X_ad × 100 ÷ (100 − IM)
-X_daf = X_ad × 100 ÷ (100 − IM − Ash_ad)
-net   = gross − 5.83 × (M + 8.937 × H)            kcal/kg, ISO 1928 simplified
-price = index × NAR ÷ reference NAR − penalties
+X_ARB = X_ADB × (100 − TM) ÷ (100 − IM)           any property, ADB → ARB
+X_DB  = X_ADB × 100 ÷ (100 − IM)
+net   = gross − 5.83 × (M + 8.937 × H)           kcal/kg, ISO 1928 simplified
 ```
 
 5.83 kcal/kg per percent is the latent heat of water at 25 °C; 8.937 is the
-water formed per unit of hydrogen burned. The full write-up is in the
-Methodology tab.
+water formed per unit of hydrogen burned. If no hydrogen is given, 5.0% DAF is
+assumed and the sheet says so. Full write-up in the Methodology tab.
 
 ## Files
 
 | | |
 |---|---|
-| `engine.js` | pure calculation, no DOM: `cvTable`, `proximate`, `units`, `price`, `compute` |
-| `params.js` | input schema, defaults and contract presets |
-| `ui.js` | inputs, tables, waterfall, share links, logo handling |
-| `report.js` | spec sheet layout |
-| `pdf.js` | minimal PDF writer: text, lines, rectangles and JPEG images in Helvetica |
+| `engine.js` | conversions: bases, gross/net, units, mixed-basis input, spec check |
+| `specs.js` | globalCOAL SCoTA thermal coal specifications |
+| `params.js` | input rows and defaults |
+| `ui.js` | the page: input table, sheet, spec check, logo, PDF download |
+| `report.js` | the PDF layout |
+| `pdf.js` | minimal PDF writer: text, lines, rectangles and JPEG images |
 | `template.html`, `style.css`, `methodology.html` | page shell and content |
-| `check.js` | engine assertions: units, basis round trips, price arithmetic, PDF structure |
+| `check.js` | assertions: units, bases, same coal entered three ways, spec checks, PDF structure |
 
-## Conventions
+## Sources and limits
 
-- **Amber dots mark typical values.** The contract presets, penalty rates and
-  rejection limits are generic illustrations, not any index's official
-  specification. Put your contract's numbers in.
-- **Share scenario** puts every changed input into the URL.
-
-## Known limits
-
-Gross-to-net leaves out the small oxygen and nitrogen term of ISO 1928 (a few
-kcal/kg). Penalties are linear and on the as-received basis; real contracts
-may use steps, bands, caps or air-dried limits.
+Specifications are from the globalCOAL SCoTA summary table
+(<https://www.globalcoal.com/scota/specifications>, read 1 December 2026), which
+globalCOAL publishes for convenience; the agreement itself governs. The sheet
+is calculated from the analysis entered and is not a certificate of analysis.
+Gross-to-net leaves out ISO 1928's small oxygen and nitrogen term.
 
 ## Licence
 

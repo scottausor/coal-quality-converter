@@ -24,6 +24,7 @@ const CV_BASES = {
   NAD: { basis: 'ad', net: true, label: 'NAD - net air dried' },
   GAD: { basis: 'ad', net: false, label: 'GAD - gross air dried' },
   GDB: { basis: 'db', net: false, label: 'GDB - gross dry' },
+  NDB: { basis: 'db', net: true, label: 'NDB - net dry' },
   GDAF: { basis: 'daf', net: false, label: 'GDAF - gross dry ash free' },
 };
 
@@ -101,63 +102,94 @@ function units(kcal) {
   };
 }
 
-/** Price and penalties. `c` is the contract: reference NAR, limits, rates. */
-function price(nar, prox, c) {
-  const base = c.basePrice;
-  const cvAdj = c.proRata ? base * (nar / c.refKcal) - base : 0;
-  const sAr = prox.ar.s, ashAr = prox.ar.ash;
-  const sOver = Math.max(0, sAr - c.sMax);
-  const ashOver = Math.max(0, ashAr - c.ashMax);
-  const sPen = -(sOver / 0.1) * c.sPenPer01;
-  const ashPen = -ashOver * c.ashPenPer1;
-  const final = base + cvAdj + sPen + ashPen;
-  const reject = [];
-  if (nar < c.cvReject) reject.push(`NAR ${nar.toFixed(0)} below ${c.cvReject}`);
-  if (sAr > c.sReject) reject.push(`sulphur ${sAr.toFixed(2)}% above ${c.sReject}%`);
-  if (ashAr > c.ashReject) reject.push(`ash ${ashAr.toFixed(1)}% above ${c.ashReject}%`);
-  const gj = units(nar).mjkg;
-  return {
-    base, cvAdj, sPen, ashPen, final, reject,
-    perGj: final / gj,
-    perMmbtu: final / (gj * 0.947817),
-    perMwh: final / (gj / 3.6),
-  };
+/* ---------- input model ---------------------------------------------------
+   Every value arrives with the basis it was reported on, as on a lab
+   certificate:  { ash: 12.5, ashB: 'db', vm: 26, vmB: 'db', s: 0.8, sB: 'db',
+   cv: 7050, cvB: 'db', cvNet: false, h: 5, hB: 'daf', tm: 11, im: 3 }.
+   Total moisture is always as received, inherent moisture always air dried.
+   ------------------------------------------------------------------------- */
+
+/** Convert a value reported on basis `b` to air dried. Ash must already be
+    known (in q.ashAd) before anything is converted from the DAF basis. */
+function toAd(value, b, q) {
+  return value / fromAd(b, q);
 }
 
-/** Same energy price expressed per tonne of another grade. */
-function equivalent(finalPrice, nar, otherKcal) {
-  return finalPrice * otherKcal / nar;
+/** Inputs on mixed bases -> the air-dried set the converters work from. */
+function normalize(s) {
+  const base = { tm: s.tm, im: s.im };
+  if (s.ashB === 'daf') throw new Error('ash cannot be given on a dry ash-free basis');
+  const ashAd = toAd(s.ash, s.ashB, base);
+  const q = { ...base, ashAd };
+  q.vmAd = toAd(s.vm, s.vmB, q);
+  q.sAd = toAd(s.s, s.sB, q);
+  q.hDaf = s.h * fromAd('daf', q) / fromAd(s.hB, q);
+  return q;
+}
+
+function cvKey(b, net) {
+  return { ar: net ? 'NAR' : 'GAR', ad: net ? 'NAD' : 'GAD', db: net ? 'NDB' : 'GDB', daf: 'GDAF' }[b];
 }
 
 function compute(s) {
-  const q = { tm: s.tm, im: s.im, ashAd: s.ashAd, sAd: s.sAd, vmAd: s.vmAd, hDaf: s.hDaf };
   const errs = validate(s);
   if (errs.length) return { errs };
-  const cv = cvTable(s.cvValue, s.cvBasis, q);
+  const q = normalize(s);
+  const cv = cvTable(s.cv, cvKey(s.cvB, s.cvNet && s.cvB !== 'daf'), q);
   const prox = proximate(q);
   const nar = cv.ar.net, gar = cv.ar.gross;
-  const p = price(nar, prox, s);
-  // what one extra point of total moisture costs, all else equal
-  const wetter = cvTable(s.cvValue, s.cvBasis, { ...q, tm: q.tm + 1 });
-  const fixedLab = s.cvBasis === 'NAR' || s.cvBasis === 'GAR'
-    ? null       // the as-received CV was measured; moisture is already in it
-    : { dNar: wetter.ar.net - nar, dPrice: price(wetter.ar.net, proximate({ ...q, tm: q.tm + 1 }), s).final - p.final };
-  return { errs: [], cv, prox, nar, gar, garMinusNar: gar - nar, units: { nar: units(nar), gar: units(gar) },
-    price: p, tmSensitivity: fixedLab, hAr: hydrogen('ar', q) };
+  return { errs: [], q, cv, prox, nar, gar, garMinusNar: gar - nar,
+    units: { nar: units(nar), gar: units(gar) },
+    h: Object.fromEntries(BASES.map(b => [b, hydrogen(b, q)])) };
 }
 
 function validate(s) {
   const e = [];
-  if (!(s.cvValue > 0)) e.push('Calorific value must be positive.');
-  if (!(s.tm >= 0 && s.tm < 60)) e.push('Total moisture must be between 0 and 60%.');
-  if (!(s.im >= 0 && s.im <= s.tm)) e.push('Inherent moisture must be between 0 and total moisture.');
-  if (!(s.ashAd >= 0 && s.im + s.ashAd < 100)) e.push('Moisture plus ash must stay under 100%.');
-  if (!(s.hDaf >= 0 && s.hDaf < 10)) e.push('Hydrogen (daf) should be between 0 and 10%.');
-  if (!(s.refKcal > 0)) e.push('Reference calorific value must be positive.');
+  const num = v => typeof v === 'number' && isFinite(v);
+  if (!(num(s.cv) && s.cv > 0)) e.push('Enter a calorific value.');
+  if (!(num(s.tm) && s.tm >= 0 && s.tm < 70)) e.push('Total moisture (ARB) must be between 0 and 70%.');
+  if (!(num(s.im) && s.im >= 0 && s.im <= s.tm)) e.push('Inherent moisture (ADB) must be between 0 and the total moisture.');
+  if (!(num(s.ash) && s.ash >= 0 && s.ash < 70)) e.push('Ash must be between 0 and 70%.');
+  if (s.ashB === 'daf') e.push('Ash cannot be on a dry ash-free basis.');
+  if (!(num(s.vm) && s.vm >= 0 && s.vm < 80)) e.push('Volatile matter must be between 0 and 80%.');
+  if (!(num(s.s) && s.s >= 0 && s.s < 10)) e.push('Sulphur must be between 0 and 10%.');
+  if (!(num(s.h) && s.h >= 0 && s.h < 10)) e.push('Hydrogen must be between 0 and 10%.');
+  if (!e.length) {
+    const q = normalize(s);
+    if (q.im + q.ashAd + q.vmAd >= 100) e.push('Moisture, ash and volatile matter add up to more than 100% - check the bases.');
+  }
   return e;
 }
 
+/* ---------- spec check ----------------------------------------------------- */
+const PNAME = { nar: 'Net CV (NAR)', gar: 'Gross CV (GAR)', tm: 'Total moisture', im: 'Inherent moisture',
+  vm: 'Volatile matter', ash: 'Ash', s: 'Sulphur', hgi: 'HGI', idt: 'Ash fusion IDT' };
+const BNAME = { ar: 'ARB', ad: 'ADB', db: 'DB', daf: 'DAF' };
+
+/** Compare a result with a spec's limits. extra = { hgi, idt } (optional, may be blank). */
+function specCheck(r, spec, extra = {}) {
+  return spec.limits.map(l => {
+    let v = null, unit = '%', dec = 1;
+    switch (l.p) {
+      case 'nar': v = r.nar; unit = 'kcal/kg'; dec = 0; break;
+      case 'gar': v = r.gar; unit = 'kcal/kg'; dec = 0; break;
+      case 'tm': v = r.prox.ar.m; break;
+      case 'im': v = r.prox.ad.m; break;
+      case 'vm': case 'ash': v = r.prox[l.b][l.p]; break;
+      case 's': v = r.prox[l.b].s; dec = 2; break;
+      case 'hgi': v = isFinite(extra.hgi) && extra.hgi !== null ? extra.hgi : null; unit = ''; dec = 0; break;
+      case 'idt': v = isFinite(extra.idt) && extra.idt !== null ? extra.idt : null; unit = '°C'; dec = 0; break;
+    }
+    const lim = [l.min !== undefined && l.min !== null ? `min ${fmtN(l.min, dec)}` : '',
+      l.max !== undefined ? `max ${fmtN(l.max, dec)}` : ''].filter(Boolean).join(' / ');
+    const ok = v === null ? null : (l.min === undefined || l.min === null || v >= l.min - 1e-9) && (l.max === undefined || v <= l.max + 1e-9);
+    const label = PNAME[l.p] + (l.b ? ` (${BNAME[l.b]})` : (l.p === 'tm' ? ' (ARB)' : ''));
+    return { label, limit: lim + (unit && lim ? ' ' + unit : ''), value: v, valueText: v === null ? 'not given' : fmtN(v, dec) + (unit ? ' ' + unit : ''), ok };
+  });
+}
+function fmtN(v, d) { return d === 0 ? Math.round(v).toLocaleString('en-US') : v.toFixed(d); }
+
 if (typeof module !== 'undefined') {
   module.exports = { LATENT, H2O_PER_H, BASES, CV_BASES, fromAd, proximate, hydrogen,
-    netDeduction, toGad, cvTable, units, price, equivalent, compute, validate };
+    netDeduction, toGad, cvTable, units, toAd, normalize, compute, validate, specCheck };
 }

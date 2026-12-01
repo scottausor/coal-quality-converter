@@ -1,6 +1,6 @@
 /* Engine assertions. Run after any change to engine.js:  node check.js */
 const E = require('./engine.js');
-const { DEFAULTS, PRESETS } = require('./params.js');
+const { DEFAULTS } = require('./params.js');
 
 let fails = 0;
 function near(name, got, want, tol = 0.01) {
@@ -49,46 +49,70 @@ for (const cb of Object.keys(E.CV_BASES)) {
   near(`${cb.padEnd(4)} ${v.toFixed(1)} -> GAD`, back.ad.gross, 6500, 1e-6);
 }
 
-console.log('\n--- price');
-const s = { ...DEFAULTS, ...PRESETS.hi.p };
-const r = E.compute(s);
-near('pro rata: price x NAR / 6000', r.price.base + r.price.cvAdj, 100 * r.nar / 6000, 1e-9);
-near('no penalty inside spec', r.price.sPen + r.price.ashPen, 0, 1e-12);
-const dirty = E.compute({ ...s, sAd: 1.1 });     // ~1.0% ar... push over
-const sAr = dirty.prox.ar.s;
-near('sulphur penalty = over/0.1 x rate', dirty.price.sPen, -Math.max(0, sAr - 1.0) / 0.1 * 1.0, 1e-9);
-truthy('rejects coal over the sulphur reject limit', E.compute({ ...s, sAd: 2 }).price.reject.length > 0);
-near('$/GJ x GJ/t = $/t', r.price.perGj * E.units(r.nar).mjkg, r.price.final, 1e-9);
-near('energy-equivalent price at same CV is unchanged', E.equivalent(r.price.final, r.nar, r.nar), r.price.final, 1e-12);
+console.log('\n--- mixed-basis input: the same coal entered three ways');
+const arb = { ...DEFAULTS };
+const R1 = E.compute(arb);
+near('default sheet NAR is the 6000 entered', R1.nar, 6000, 1e-6);
+const onDb = { ...arb, cv: R1.cv.db.gross, cvB: 'db', cvNet: false,
+  ash: R1.prox.db.ash, ashB: 'db', vm: R1.prox.db.vm, vmB: 'db', s: R1.prox.db.s, sB: 'db' };
+const onAd = { ...arb, cv: R1.cv.ad.net, cvB: 'ad', cvNet: true,
+  ash: R1.prox.ad.ash, ashB: 'ad', vm: R1.prox.ad.vm, vmB: 'ad', s: R1.prox.ad.s, sB: 'ad', h: R1.h.ad, hB: 'ad' };
+for (const [name, inp] of [['all on DB (gross CV)', onDb], ['all on ADB (net CV, H on ADB)', onAd]]) {
+  const R = E.compute(inp);
+  near(name + ': NAR', R.nar, R1.nar, 1e-6);
+  near(name + ': ash ARB', R.prox.ar.ash, R1.prox.ar.ash, 1e-9);
+  near(name + ': VM ARB', R.prox.ar.vm, R1.prox.ar.vm, 1e-9);
+  near(name + ': sulphur ARB', R.prox.ar.s, R1.prox.ar.s, 1e-9);
+}
+const mixed = { ...arb, cv: R1.cv.ad.gross, cvB: 'ad', cvNet: false, ash: R1.prox.db.ash, ashB: 'db', s: R1.prox.ad.s, sB: 'ad' };
+near('mixed bases on one certificate: NAR', E.compute(mixed).nar, R1.nar, 1e-6);
+near('6000 NAR at 11% TM is ~7030 GDB (same coal, no water)', R1.cv.db.gross, 7033, 5);
+
+console.log('\n--- globalCOAL spec check');
+const { SPECS, SPEC_ORDER } = require('./specs.js');
+truthy('all ' + SPEC_ORDER.length + ' specs in the list exist', SPEC_ORDER.every(k => SPECS[k] && SPECS[k].limits.length));
+const rb1 = E.specCheck(R1, SPECS.RB1, { hgi: 55, idt: null });
+truthy('default coal passes RB1 on CV, TM, VM, ash, S, HGI', rb1.filter(c => c.ok !== null).every(c => c.ok));
+truthy('IDT not given is reported, not failed', rb1.find(c => c.label.startsWith('Ash fusion')).ok === null);
+const wet = E.specCheck(E.compute({ ...arb, tm: 13 }), SPECS.RB1, {});
+truthy('13% TM fails RB1 (max 12%)', wet.find(c => c.label.startsWith('Total moisture')).ok === false);
+const low = E.compute({ ...arb, cv: 5800 });
+truthy('5800 NAR fails RB1 (min 5850) and passes RB2 (min 5700)',
+  E.specCheck(low, SPECS.RB1, {})[0].ok === false && E.specCheck(low, SPECS.RB2, {})[0].ok === true);
+const indo = SPECS.INDO3800.limits.find(l => l.p === 'ash');
+truthy('INDO ash limit is on ADB', indo.b === 'ad' && indo.max === 8);
 
 console.log('\n--- validation');
 truthy('rejects IM above TM', E.compute({ ...DEFAULTS, im: 15, tm: 10 }).errs.length > 0);
+truthy('rejects ash on DAF', E.compute({ ...DEFAULTS, ashB: 'daf' }).errs.length > 0);
 
 console.log('\n--- spec sheet PDF');
 {
   const P = require('./pdf.js');
-  global.A4 = P.A4; global.PdfDoc = P.PdfDoc; Object.assign(global, E);
+  global.A4 = P.A4; global.PdfDoc = P.PdfDoc; global.SPECS = SPECS; Object.assign(global, E);
+  global.cvKey = (b, n) => ({ ar: n ? 'NAR' : 'GAR', ad: n ? 'NAD' : 'GAD', db: n ? 'NDB' : 'GDB' })[b];
   const { buildSpecSheet } = require('./report.js');
-  const pdf = buildSpecSheet({ ...s, rptCompany: 'Example Co', rptProduct: 'Test – 6,000 NAR' }, r,
+  const rows = [{ sec: 'Calorific value' },
+    { label: 'Gross calorific value', unit: 'kcal/kg', v: ['1', '2', '3'], tag: ['GAR', 'GAD', 'GDB'], strong: true },
+    { label: 'Net calorific value', unit: 'kcal/kg', v: ['1', '2', '3'], tag: ['NAR', 'NAD', 'NDB'], strong: true }];
+  const pdf = buildSpecSheet({ ...arb, spec: 'RB1', rptProduct: 'Test \u2013 6,000 NAR' }, R1, rows, rb1,
     new Date('2026-01-01'), { jpeg: '\xff\xd8 fake jpeg \xff\xd9', w: 40, h: 10 }).output();
   truthy('starts with %PDF-1.4 and ends with %%EOF', pdf.startsWith('%PDF-1.4') && pdf.trimEnd().endsWith('%%EOF'));
   const startxref = +pdf.match(/startxref\n(\d+)/)[1];
   truthy('startxref points at the xref table', pdf.slice(startxref, startxref + 4) === 'xref');
   const offs = [...pdf.slice(startxref).matchAll(/^(\d{10}) 00000 n $/gm)].map(m => +m[1]);
-  truthy(`all ${offs.length} xref offsets point at their objects`,
-    offs.every((o, i) => pdf.slice(o).startsWith(`${i + 1} 0 obj`)));
+  truthy('all ' + offs.length + ' xref offsets point at their objects', offs.every((o, i) => pdf.slice(o).startsWith((i + 1) + ' 0 obj')));
   truthy('every stream /Length matches its data', [...pdf.matchAll(/\/Length (\d+)[^]*?>>\nstream\n/g)]
     .every(m => pdf.slice(m.index + m[0].length + +m[1], m.index + m[0].length + +m[1] + 10) === '\nendstream'));
-  truthy('GAR, NAR and the three bases are on the sheet', ['ARB', 'ADB', 'DB', 'Gross calorific value', 'Net calorific value']
-    .every(t => pdf.includes(`(${t})`)));
+  truthy('ARB, ADB, DB, GAR, NAR, NDB are on the sheet', ['ARB', 'ADB', 'DB', 'GAR', 'NAR', 'NDB'].every(t => pdf.includes('(' + t + ')')));
+  truthy('WSI Resources is the default header', /\(WSI Resources/.test(pdf));
+  truthy('spec check printed', pdf.includes('(CHECK AGAINST RB1)'));
   truthy('en dash written as WinAnsi 0x96', pdf.includes('(Test \x96 6,000 NAR)'));
   truthy('logo embedded as a DCT image', /\/Subtype \/Image \/Width 40 \/Height 10[^]*\/DCTDecode/.test(pdf));
 }
 
 console.log('\n--- defaults');
-console.log(`   NAR ${r.nar.toFixed(0)}  GAR ${r.gar.toFixed(0)}  GAR-NAR ${r.garMinusNar.toFixed(0)}  ` +
-  `price ${r.price.final.toFixed(2)} $/t  ${r.price.perGj.toFixed(3)} $/GJ`);
-if (r.tmSensitivity) console.log(`   +1% TM: ${r.tmSensitivity.dNar.toFixed(1)} kcal/kg NAR, ${r.tmSensitivity.dPrice.toFixed(2)} $/t`);
+console.log('   ' + ['ar', 'ad', 'db'].map(b => b.toUpperCase() + ' G' + R1.cv[b].gross.toFixed(0) + ' / N' + R1.cv[b].net.toFixed(0)).join('   '));
 
 console.log(fails ? `\n${fails} assertion(s) FAILED` : '\nassertions OK');
 process.exit(fails ? 1 : 0);

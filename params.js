@@ -1,90 +1,44 @@
 /* ============================================================================
-   PARAMETER SCHEMA + CONTRACT PRESETS
-   `v: false` marks a typical value, not a verified one (amber dot in the UI).
-   Contract presets are generic illustrations of common seaborne specs; real
-   contracts and index specifications differ, so check yours.
+   INPUTS
+   QUALITY rows are typed in as received from the lab or seller, each with
+   the basis it was reported on. Total moisture is always ARB and inherent
+   moisture always ADB, as on every certificate.
    ========================================================================= */
 
-const SCHEMA = [
-  {
-    id: 'cv', title: 'Calorific value', open: true,
-    fields: [
-      { k: 'cvValue', label: 'Calorific value', unit: 'kcal/kg', step: 10, live: true },
-      { k: 'cvBasis', label: 'Quoted on', type: 'select', live: true,
-        options: ['NAR', 'GAR', 'NAD', 'GAD', 'GDB', 'GDAF'],
-        help: 'The basis of the number above. Lab certificates usually report GAD; seaborne thermal coal trades on NAR; Indonesian and some Asian contracts use GAR.' },
-    ],
-  },
-  {
-    id: 'analysis', title: 'Analysis', open: true,
-    note: 'Total moisture is as received; everything else is air dried, as on most certificates.',
-    fields: [
-      { k: 'tm', label: 'Total moisture (ar)', unit: '%', step: 0.1, live: true },
-      { k: 'im', label: 'Inherent moisture (ad)', unit: '%', step: 0.1 },
-      { k: 'ashAd', label: 'Ash (ad)', unit: '%', step: 0.1 },
-      { k: 'vmAd', label: 'Volatile matter (ad)', unit: '%', step: 0.1 },
-      { k: 'sAd', label: 'Total sulphur (ad)', unit: '%', step: 0.01 },
-      { k: 'hDaf', label: 'Hydrogen (daf)', unit: '%', step: 0.1, v: false,
-        help: 'Only needed for gross-to-net. If you have no ultimate analysis, 5.0% daf is typical for bituminous coal and about 5.5% for sub-bituminous. Each 0.5 point moves NAR by roughly 25 kcal/kg.' },
-      { k: 'hDafMeasured', label: 'Hydrogen was measured', type: 'bool',
-        help: 'Tick if the hydrogen comes from an ultimate analysis. The spec sheet says whether it was measured or assumed.' },
-    ],
-  },
-  {
-    id: 'report', title: 'Spec sheet', open: false,
-    note: 'Printed on the PDF. Company, prepared by and logo are remembered in this browser.',
-    fields: [
-      { k: 'rptCompany', label: 'Company', type: 'text', placeholder: 'e.g. WSI Resources' },
-      { k: 'rptProduct', label: 'Product', type: 'text', placeholder: 'e.g. RB2 5,500 NAR' },
-      { k: 'rptReference', label: 'Reference', type: 'text', placeholder: 'cargo, vessel or sample' },
-      { k: 'rptPreparedBy', label: 'Prepared by', type: 'text' },
-      { k: 'rptNotes', label: 'Notes', type: 'textarea' },
-    ],
-  },
-  {
-    id: 'price', title: 'Price', open: true,
-    fields: [
-      { k: 'basePrice', label: 'Index / contract price', unit: '$/t', step: 0.25, live: true },
-      { k: 'refKcal', label: 'Priced at', unit: 'kcal/kg NAR', step: 50,
-        help: 'The reference grade of the price above, e.g. 6,000 NAR for API2/API4/NEWC, 5,500 NAR, or 4,800 NAR for RB3-style coal.' },
-      { k: 'proRata', label: 'Adjust pro rata for CV', type: 'bool',
-        help: 'Scale the price by actual NAR ÷ reference NAR, the usual seaborne convention.' },
-    ],
-  },
-  {
-    id: 'spec', title: 'Penalties and rejection', open: false,
-    note: 'Illustrative limits and rates. Use the ones in your contract.',
-    fields: [
-      { k: 'sMax', label: 'Sulphur penalty above (ar)', unit: '%', step: 0.05, v: false },
-      { k: 'sPenPer01', label: 'Sulphur penalty', unit: '$/t per 0.1%', step: 0.05, v: false },
-      { k: 'sReject', label: 'Reject sulphur above (ar)', unit: '%', step: 0.05, v: false },
-      { k: 'ashMax', label: 'Ash penalty above (ar)', unit: '%', step: 0.5, v: false },
-      { k: 'ashPenPer1', label: 'Ash penalty', unit: '$/t per 1%', step: 0.05, v: false },
-      { k: 'ashReject', label: 'Reject ash above (ar)', unit: '%', step: 0.5, v: false },
-      { k: 'cvReject', label: 'Reject below', unit: 'kcal/kg NAR', step: 50, v: false },
-    ],
-  },
+const BASIS_OPTS = [['ar', 'ARB'], ['ad', 'ADB'], ['db', 'DB']];
+
+const QUALITY = [
+  { k: 'cv', label: 'Calorific value', unit: 'kcal/kg', step: 10, basisKey: 'cvB', netKey: 'cvNet' },
+  { k: 'tm', label: 'Total moisture', unit: '%', step: 0.1, fixed: 'ARB' },
+  { k: 'im', label: 'Inherent moisture', unit: '%', step: 0.1, fixed: 'ADB',
+    help: 'Needed to move between ADB and DB. Use the moisture in the analysis sample (often reported as IM or M ad).' },
+  { k: 'ash', label: 'Ash', unit: '%', step: 0.1, basisKey: 'ashB' },
+  { k: 'vm', label: 'Volatile matter', unit: '%', step: 0.1, basisKey: 'vmB' },
+  { k: 's', label: 'Total sulphur', unit: '%', step: 0.01, basisKey: 'sB' },
+  { k: 'h', label: 'Hydrogen', unit: '%', step: 0.1, basisKey: 'hB', daf: true, optional: true,
+    help: 'Only used to work out net CV from gross. If the certificate has no hydrogen, leave 5.0% DAF (typical for bituminous coal): the sheet then says it was assumed.' },
+  { k: 'hgi', label: 'HGI', unit: '', step: 1, optional: true, noBasis: true },
+  { k: 'idt', label: 'Ash fusion IDT', unit: '°C', step: 10, optional: true, noBasis: true },
+];
+
+const REPORT = [
+  { k: 'rptCompany', label: 'Company' },
+  { k: 'rptProduct', label: 'Product', placeholder: 'e.g. RB1 6,000 NAR' },
+  { k: 'rptReference', label: 'Reference', placeholder: 'vessel, cargo or sample' },
+  { k: 'rptSource', label: 'Analysis source', placeholder: 'e.g. SGS certificate 12345' },
+  { k: 'rptPreparedBy', label: 'Prepared by' },
+  { k: 'rptNotes', label: 'Notes', textarea: true },
 ];
 
 const DEFAULTS = {
-  cvValue: 6750, cvBasis: 'GAD',
-  tm: 11, im: 3, ashAd: 14, vmAd: 25, sAd: 0.75, hDaf: 5.0, hDafMeasured: false,
-  rptCompany: '', rptProduct: '', rptReference: '', rptPreparedBy: '', rptNotes: '',
-  basePrice: 100, refKcal: 6000, proRata: true,
-  sMax: 1.0, sPenPer01: 1.0, sReject: 1.2,
-  ashMax: 15, ashPenPer1: 1.0, ashReject: 20, cvReject: 5700,
+  // a 6,000 NAR South African coal, as it might arrive on an ARB certificate
+  cv: 6000, cvB: 'ar', cvNet: true,
+  tm: 11, im: 3,
+  ash: 14, ashB: 'ar', vm: 24, vmB: 'ar', s: 0.8, sB: 'ar',
+  h: 5.0, hB: 'daf', hMeasured: false,
+  hgi: 55, idt: null,
+  spec: 'RB1',
+  rptCompany: 'WSI Resources', rptProduct: '', rptReference: '', rptSource: '', rptPreparedBy: '', rptNotes: '',
 };
 
-/* Generic specs. Each only touches the price block. */
-const PRESETS = {
-  hi:   { label: '6,000 NAR, 1% S (API2 / API4-style)',
-    p: { refKcal: 6000, sMax: 1.0, sReject: 1.2, ashMax: 15, ashReject: 20, cvReject: 5700 } },
-  newc: { label: '6,000 NAR, 0.75% S (NEWC-style)',
-    p: { refKcal: 6000, sMax: 0.75, sReject: 1.0, ashMax: 16, ashReject: 23, cvReject: 5700 } },
-  mid:  { label: '5,500 NAR (mid-CV Asia)',
-    p: { refKcal: 5500, sMax: 1.0, sReject: 1.2, ashMax: 20, ashReject: 25, cvReject: 5200 } },
-  rb3:  { label: '4,800 NAR (RB3-style)',
-    p: { refKcal: 4800, sMax: 1.0, sReject: 1.2, ashMax: 25, ashReject: 30, cvReject: 4500 } },
-};
-
-if (typeof module !== 'undefined') module.exports = { SCHEMA, DEFAULTS, PRESETS };
+if (typeof module !== 'undefined') module.exports = { BASIS_OPTS, QUALITY, REPORT, DEFAULTS };
