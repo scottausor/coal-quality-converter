@@ -6,6 +6,10 @@ against a globalCOAL SCoTA specification and downloadable as a PDF.
 
 **To use it:** double-click `index.html`. No server, no install, no network.
 
+A second page, **`spec.html` (Spec builder)**, writes your own product
+specification from scratch, for example to re-issue a spec you received under
+your own product name without the supplier's details. See below.
+
 ```
 node build.js     rebuild index.html from the sources
 node check.js     run the assertions
@@ -30,6 +34,24 @@ node serve.js     local preview on http://localhost:8139
 A dry-basis value is always higher than the as-received one: a 6,000 kcal/kg
 NAR coal with 11% total moisture is about 7,030 kcal/kg GDB. That is the same
 coal without its water, not a different grade. Contracts and indices price NAR.
+
+## Spec builder (`spec.html`)
+
+For a product specification you write yourself: nothing is calculated or
+carried over, every value is typed in.
+
+1. **Header:** product name, origin, delivery point, your spec reference, date,
+   prepared by. The company is WSI Resources with its logo by default.
+2. **Parameters:** the usual rows are already there (NAR, GAR, TM, IM, ash, VM,
+   fixed carbon, sulphur, HGI, IDT, topsize) with basis and unit. Type values in
+   any of Typical / Min / Max / Rejection. Every cell is free text, so
+   `5,500`, `45 – 70` or `12.0 max` all work. Rename, add, remove and reorder
+   rows as you like.
+3. **Download PDF.** Rows you leave empty and value columns nobody uses are left
+   off the sheet.
+4. **Save** keeps the spec in this browser's list; **Export** writes all saved
+   specs to a `.json` file, and **Import** reads one back (on another computer,
+   or for a colleague).
 
 ## Default logo
 
@@ -57,10 +79,13 @@ assumed and the sheet says so. Full write-up in the Methodology tab.
 | `engine.js` | conversions: bases, gross/net, units, mixed-basis input, spec check |
 | `specs.js` | globalCOAL SCoTA thermal coal specifications |
 | `params.js` | input rows and defaults |
-| `ui.js` | the page: input table, sheet, spec check, logo, PDF download |
+| `ui.js` | the converter page: input table, sheet, spec check, PDF download |
+| `builder.js` | the spec builder page: header, parameter rows, saved specs, PDF download |
+| `specreport.js` | the spec builder's PDF layout |
+| `logo.js` | shared: browser storage and the logo pipeline |
 | `report.js` | the PDF layout |
 | `pdf.js` | minimal PDF writer: text, lines, rectangles and JPEG images |
-| `template.html`, `style.css`, `methodology.html` | page shell and content |
+| `template.html`, `spec-template.html`, `style.css`, `methodology.html` | page shells and content |
 | `check.js` | assertions: units, bases, same coal entered three ways, spec checks, PDF structure |
 
 ## Sources and limits

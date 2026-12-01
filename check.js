@@ -1,4 +1,5 @@
 /* Engine assertions. Run after any change to engine.js:  node check.js */
+const fs = require('fs');
 const E = require('./engine.js');
 const { DEFAULTS } = require('./params.js');
 
@@ -109,6 +110,30 @@ console.log('\n--- spec sheet PDF');
   truthy('spec check printed', pdf.includes('(CHECK AGAINST RB1)'));
   truthy('en dash written as WinAnsi 0x96', pdf.includes('(Test \x96 6,000 NAR)'));
   truthy('logo embedded as a DCT image', /\/Subtype \/Image \/Width 40 \/Height 10[^]*\/DCTDecode/.test(pdf));
+}
+
+console.log('\n--- spec builder PDF');
+{
+  // report.js + specreport.js share top-level helpers, so run them together as the page does
+  const vm = require('vm');
+  const src = ['report.js', 'specreport.js'].map(f => fs.readFileSync(__dirname + '/' + f, 'utf8')).join('\n')
+    .replace(/if \(typeof module !== 'undefined'\)[^\n]*\n/g, '');
+  const ctx = { PdfDoc: require('./pdf.js').PdfDoc, A4: require('./pdf.js').A4 };
+  vm.createContext(ctx);
+  vm.runInContext(src, ctx);
+  ctx.spec = { product: 'Own Spec 5,500', origin: 'South Africa', delivery: 'FOB Richards Bay', reference: 'REF-1',
+    company: 'WSI Resources', notes: 'Line one\nLine two', date: '2026-12-01', rows: [
+      { label: 'Net calorific value (NAR)', basis: 'ARB', unit: 'kcal/kg', typ: '5,500', min: '5,300', max: '', rej: '' },
+      { label: 'Ash fusion IDT', basis: '-', unit: '°C', typ: '', min: '', max: '', rej: '' },
+      { label: 'Total moisture', basis: 'ARB', unit: '%', typ: '12.0', min: '', max: '14.0', rej: '' }] };
+  const printed = vm.runInContext('printedRows(spec).map(r => r.label)', ctx);
+  truthy('rows without values are left off', printed.length === 2 && !printed.includes('Ash fusion IDT'));
+  const pdf = vm.runInContext("buildProductSpec(spec, [['typ','Typical'],['min','Min'],['max','Max']], null).output()", ctx);
+  const sx = +pdf.match(/startxref\n(\d+)/)[1];
+  const offs = [...pdf.slice(sx).matchAll(/^(\d{10}) 00000 n $/gm)].map(m => +m[1]);
+  truthy('product spec PDF xref is valid', pdf.slice(sx, sx + 4) === 'xref' && offs.every((o, i) => pdf.slice(o).startsWith((i + 1) + ' 0 obj')));
+  truthy('product name, values and WSI header printed', ['(Own Spec 5,500)', '(5,300)', '(14.0)', '(WSI Resources)'].every(t => pdf.includes(t)));
+  truthy('an unused value column is not printed', !pdf.includes('(Rejection)'));
 }
 
 console.log('\n--- defaults');

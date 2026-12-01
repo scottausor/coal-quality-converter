@@ -167,3 +167,30 @@ details.pane>summary::-webkit-details-marker{display:none}
 main{grid-template-columns:400px 1fr}
 .qin .ql{white-space:nowrap}
 @media (max-width:860px){ main{grid-template-columns:1fr} .qin .ql{white-space:normal} }
+/* ---- shared nav link inside the tab strip ---- */
+.tablink{display:inline-flex;align-items:center;background:var(--panel2);color:var(--muted);padding:6px 13px;text-decoration:none;border-left:1px solid var(--border)}
+.tabs .tablink:first-child{border-left:0}
+.tablink:hover{color:var(--accent)}
+.tablink.on{background:var(--accent);color:#141414;font-weight:700}
+/* ---- spec builder ---- */
+.tb.ed td{padding:3px 4px;border-bottom:1px solid rgba(42,46,53,.5)}
+.tb.ed input,.tb.ed select{background:var(--panel2);border:1px solid var(--border);color:var(--text);font:inherit;font-size:11.5px;padding:3px 5px;border-radius:2px;width:100%}
+.tb.ed input:focus,.tb.ed select:focus{outline:none;border-color:var(--accent)}
+.tb.ed .w-label{min-width:190px}
+.tb.ed .w-unit{width:62px}
+.tb.ed .w-val{width:82px;text-align:right}
+.tb.ed select{width:64px}
+.tb.ed .mv{white-space:nowrap;width:34px}
+.ico{background:none;border:0;color:var(--muted);cursor:pointer;font-size:10px;padding:2px 3px}
+.ico:hover:not([disabled]){color:var(--accent)}
+.ico[disabled]{opacity:.25;cursor:default}
+.ico.del:hover{color:var(--neg)}
+.addrow{margin-top:8px}
+.librow{display:flex;align-items:center;gap:8px;padding:3px 0;border-bottom:1px solid rgba(42,46,53,.5)}
+.librow .small{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.linkbtn{background:none;border:0;color:var(--accent);font:inherit;cursor:pointer;padding:0;text-align:left}
+.linkbtn:hover{text-decoration:underline}
+.libbtns{display:flex;gap:5px;text-transform:none;letter-spacing:0;font-weight:400}
+.ptitle{font-family:Helvetica,Arial,sans-serif;font-weight:700;font-size:18px;margin:4px 0 2px}
+.psub{font-family:Helvetica,Arial,sans-serif;color:#77726a;font-size:11.5px;margin-bottom:10px}
+.pnotes{white-space:pre-wrap;font-family:Helvetica,Arial,sans-serif;font-size:11.5px;color:#25292c;margin:10px 0 0}

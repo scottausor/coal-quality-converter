@@ -174,6 +174,33 @@ details.pane>summary::-webkit-details-marker{display:none}
 main{grid-template-columns:400px 1fr}
 .qin .ql{white-space:nowrap}
 @media (max-width:860px){ main{grid-template-columns:1fr} .qin .ql{white-space:normal} }
+/* ---- shared nav link inside the tab strip ---- */
+.tablink{display:inline-flex;align-items:center;background:var(--panel2);color:var(--muted);padding:6px 13px;text-decoration:none;border-left:1px solid var(--border)}
+.tabs .tablink:first-child{border-left:0}
+.tablink:hover{color:var(--accent)}
+.tablink.on{background:var(--accent);color:#141414;font-weight:700}
+/* ---- spec builder ---- */
+.tb.ed td{padding:3px 4px;border-bottom:1px solid rgba(42,46,53,.5)}
+.tb.ed input,.tb.ed select{background:var(--panel2);border:1px solid var(--border);color:var(--text);font:inherit;font-size:11.5px;padding:3px 5px;border-radius:2px;width:100%}
+.tb.ed input:focus,.tb.ed select:focus{outline:none;border-color:var(--accent)}
+.tb.ed .w-label{min-width:190px}
+.tb.ed .w-unit{width:62px}
+.tb.ed .w-val{width:82px;text-align:right}
+.tb.ed select{width:64px}
+.tb.ed .mv{white-space:nowrap;width:34px}
+.ico{background:none;border:0;color:var(--muted);cursor:pointer;font-size:10px;padding:2px 3px}
+.ico:hover:not([disabled]){color:var(--accent)}
+.ico[disabled]{opacity:.25;cursor:default}
+.ico.del:hover{color:var(--neg)}
+.addrow{margin-top:8px}
+.librow{display:flex;align-items:center;gap:8px;padding:3px 0;border-bottom:1px solid rgba(42,46,53,.5)}
+.librow .small{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.linkbtn{background:none;border:0;color:var(--accent);font:inherit;cursor:pointer;padding:0;text-align:left}
+.linkbtn:hover{text-decoration:underline}
+.libbtns{display:flex;gap:5px;text-transform:none;letter-spacing:0;font-weight:400}
+.ptitle{font-family:Helvetica,Arial,sans-serif;font-weight:700;font-size:18px;margin:4px 0 2px}
+.psub{font-family:Helvetica,Arial,sans-serif;color:#77726a;font-size:11.5px;margin-bottom:10px}
+.pnotes{white-space:pre-wrap;font-family:Helvetica,Arial,sans-serif;font-size:11.5px;color:#25292c;margin:10px 0 0}
 
 
 </style>
@@ -185,6 +212,7 @@ main{grid-template-columns:400px 1fr}
     <div class="tabs">
       <button class="on" data-view="v-model">Spec sheet</button>
       <button data-view="v-method">Methodology</button>
+      <a class="tablink" href="spec.html">Spec builder</a>
     </div>
     <span class="spacer"></span>
     <button class="btn" id="reset">Reset</button>
@@ -693,6 +721,66 @@ class PdfDoc {
 
 
 /* ============================================================================
+   SHARED: browser storage helpers and the logo pipeline, used by the
+   converter and the spec builder. Each page defines showLogo() to redraw.
+   ========================================================================= */
+
+let logo = null;                                    // { jpeg, w, h, url }
+/* ---------- small storage helpers (storage may be blocked) --------------- */
+function store(k, v) { try { v === '' || v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { } }
+function recall(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+
+/* ---------- logo ----------------------------------------------------------- */
+/* Any image -> JPEG on white (PDFs embed JPEG natively), white margin trimmed, max 1200 px wide. */
+function loadLogo(src, remember) {
+  const img = new Image();
+  img.onload = () => {
+    const full = document.createElement('canvas');
+    full.width = img.naturalWidth; full.height = img.naturalHeight;
+    const fg = full.getContext('2d');
+    fg.fillStyle = '#fff'; fg.fillRect(0, 0, full.width, full.height);
+    fg.drawImage(img, 0, 0);
+    const px = fg.getImageData(0, 0, full.width, full.height).data;
+    let x0 = full.width, y0 = full.height, x1 = -1, y1 = -1;
+    for (let y = 0; y < full.height; y++) for (let x = 0; x < full.width; x++) {
+      const i = (y * full.width + x) * 4;
+      if (px[i] + px[i + 1] + px[i + 2] < 720) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    if (x1 < 0) { x0 = 0; y0 = 0; x1 = full.width - 1; y1 = full.height - 1; }
+    const pad = Math.round(Math.max(x1 - x0, y1 - y0) * 0.02);
+    x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad);
+    x1 = Math.min(full.width - 1, x1 + pad); y1 = Math.min(full.height - 1, y1 + pad);
+    const cw = x1 - x0 + 1, ch = y1 - y0 + 1, s = Math.min(1, 1200 / cw);
+    const w = Math.max(1, Math.round(cw * s)), h = Math.max(1, Math.round(ch * s));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+    g.drawImage(full, x0, y0, cw, ch, 0, 0, w, h);
+    const url = c.toDataURL('image/jpeg', 0.92);
+    logo = { jpeg: atob(url.split(',')[1]), w, h, url };
+    if (remember) store('cqc.logo', JSON.stringify({ url, w, h }));
+    showLogo();
+    if (typeof src !== 'string') URL.revokeObjectURL(img.src);
+  };
+  img.onerror = () => alert('That file could not be read as an image.');
+  img.src = typeof src === 'string' ? src : URL.createObjectURL(src);
+}
+
+/** Logo from storage, the built-in default, or none ('none' = user chose none). */
+function restoreLogo() {
+  const saved = recall('cqc.logo');
+  if (saved === 'none') return;
+  try {
+    const o = JSON.parse(saved || 'null');
+    if (o && o.url) { logo = { jpeg: atob(o.url.split(',')[1]), w: o.w, h: o.h, url: o.url }; return; }
+  } catch (e) { }
+  if (typeof DEFAULT_LOGO !== 'undefined' && DEFAULT_LOGO) loadLogo(DEFAULT_LOGO, false);
+}
+
+
+
+/* ============================================================================
    SPEC SHEET PDF
    A4 sheet: header (logo or company name), particulars, the quality on ARB,
    ADB and DB (the same rows as the screen), the spec check, notes, footer.
@@ -856,12 +944,8 @@ const n0 = v => isFinite(v) ? Math.round(v).toLocaleString('en-US') : 'n/a';
 const fx = (v, d) => isFinite(v) ? v.toFixed(d) : 'n/a';
 
 let state = { ...DEFAULTS };
-let logo = null;                                    // { jpeg, w, h, url }
 const KEEP = ['rptCompany', 'rptPreparedBy'];       // remembered in this browser
 
-/* ---------- small storage helpers (storage may be blocked) --------------- */
-function store(k, v) { try { v === '' || v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { } }
-function recall(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
 
 /* ---------- state <-> URL hash ------------------------------------------- */
 function readHash() {
@@ -1030,42 +1114,6 @@ function renderCheck(chk) {
   $('#check').innerHTML = h;
 }
 
-/* ---------- logo ----------------------------------------------------------- */
-/* Any image -> JPEG on white (PDFs embed JPEG natively), white margin trimmed, max 1200 px wide. */
-function loadLogo(src, remember) {
-  const img = new Image();
-  img.onload = () => {
-    const full = document.createElement('canvas');
-    full.width = img.naturalWidth; full.height = img.naturalHeight;
-    const fg = full.getContext('2d');
-    fg.fillStyle = '#fff'; fg.fillRect(0, 0, full.width, full.height);
-    fg.drawImage(img, 0, 0);
-    const px = fg.getImageData(0, 0, full.width, full.height).data;
-    let x0 = full.width, y0 = full.height, x1 = -1, y1 = -1;
-    for (let y = 0; y < full.height; y++) for (let x = 0; x < full.width; x++) {
-      const i = (y * full.width + x) * 4;
-      if (px[i] + px[i + 1] + px[i + 2] < 720) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-    }
-    if (x1 < 0) { x0 = 0; y0 = 0; x1 = full.width - 1; y1 = full.height - 1; }
-    const pad = Math.round(Math.max(x1 - x0, y1 - y0) * 0.02);
-    x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad);
-    x1 = Math.min(full.width - 1, x1 + pad); y1 = Math.min(full.height - 1, y1 + pad);
-    const cw = x1 - x0 + 1, ch = y1 - y0 + 1, s = Math.min(1, 1200 / cw);
-    const w = Math.max(1, Math.round(cw * s)), h = Math.max(1, Math.round(ch * s));
-    const c = document.createElement('canvas');
-    c.width = w; c.height = h;
-    const g = c.getContext('2d');
-    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
-    g.drawImage(full, x0, y0, cw, ch, 0, 0, w, h);
-    const url = c.toDataURL('image/jpeg', 0.92);
-    logo = { jpeg: atob(url.split(',')[1]), w, h, url };
-    if (remember) store('cqc.logo', JSON.stringify({ url, w, h }));
-    showLogo();
-    if (typeof src !== 'string') URL.revokeObjectURL(img.src);
-  };
-  img.onerror = () => alert('That file could not be read as an image.');
-  img.src = typeof src === 'string' ? src : URL.createObjectURL(src);
-}
 function showLogo() {
   const html = logo ? `<img src="${logo.url}" alt="Logo">` : '';
   $('#logo-prev').innerHTML = logo ? html : '<span class="small">None: the company name is printed instead.</span>';
@@ -1073,13 +1121,7 @@ function showLogo() {
 }
 function restoreReport() {
   KEEP.forEach(k => { const v = recall('cqc.' + k); if (v !== null) state[k] = v; });
-  const saved = recall('cqc.logo');
-  if (saved === 'none') return;
-  try {
-    const o = JSON.parse(saved || 'null');
-    if (o && o.url) { logo = { jpeg: atob(o.url.split(',')[1]), w: o.w, h: o.h, url: o.url }; return; }
-  } catch (e) { }
-  if (DEFAULT_LOGO) loadLogo(DEFAULT_LOGO, false);
+  restoreLogo();
 }
 
 /* ---------- PDF ------------------------------------------------------------ */

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spec Builder</title>
+<style>
+/*<!--INJECT:style.css-->*/
+</style>
+</head>
+<body>
+<header>
+  <div class="hrow">
+    <h1>Spec Builder</h1>
+    <div class="tabs"><a class="tablink" href="index.html">Converter</a><span class="tablink on">Spec builder</span></div>
+    <span class="spacer"></span>
+    <button class="btn" id="new">New</button>
+    <button class="btn" id="save">Save</button>
+    <button class="btn primary" id="pdf">Download PDF</button>
+  </div>
+  <div class="blurb">Write your own product specification: your product name, origin and delivery point, then every value typed in yourself. Nothing from the original supplier's sheet is carried over.</div>
+</header>
+<main>
+  <aside id="inputs">
+    <div class="pane"><div class="phead"><span>Header</span></div><div id="hdr"></div>
+      <div class="fr txt"><span class="lb">Logo</span>
+        <div class="logo-row"><label class="btn small" for="logo-file">Choose image</label>
+        <input type="file" id="logo-file" accept="image/*" hidden>
+        <button class="btn small" id="logo-reset" type="button">Default</button>
+        <button class="btn small" id="logo-clear" type="button">None</button></div>
+        <div id="logo-prev" class="logo-prev"></div></div>
+    </div>
+    <div class="pane"><div class="phead"><span>Saved specs</span>
+      <span class="libbtns"><button class="btn small" id="export">Export</button><label class="btn small" for="import-file">Import</label><input type="file" id="import-file" accept=".json,application/json" hidden></span></div>
+      <div id="lib"></div></div>
+  </aside>
+  <section class="view">
+    <div class="card"><h3>Parameters <span class="sub">every cell is free text: 5,500 · 45 – 70 · 12.0 max · n/a</span></h3>
+      <div class="scroll" id="rows"></div>
+      <button class="btn small addrow" id="add">+ Add parameter</button>
+      <p class="foot">Rows you leave empty, and value columns nobody uses, are left off the PDF, so there is no need to delete the standard rows you don't need.</p></div>
+    <div class="card paper">
+      <div class="paper-head"><div id="sheet-logo"></div>
+        <div class="paper-title"><b>PRODUCT SPECIFICATION</b><span>preview</span></div></div>
+      <div class="ptitle" id="p-title"></div><div class="psub" id="p-sub"></div>
+      <div class="scroll" id="p-table"></div>
+      <p class="pnotes" id="p-notes"></p>
+    </div>
+  </section>
+</main>
+<script>
+/*<!--DEFAULT_LOGO-->*/
+/*<!--INJECT:pdf.js-->*/
+/*<!--INJECT:logo.js-->*/
+/*<!--INJECT:report.js-->*/
+/*<!--INJECT:specreport.js-->*/
+/*<!--INJECT:builder.js-->*/
+</script>
+</body></html>
